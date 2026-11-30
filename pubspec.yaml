@@ -89,6 +89,9 @@ flutter:
   # the material Icons class.
   uses-material-design: true
 
+  shaders:
+    - assets/shaders/liquid_glass.frag
+
   assets:
     - assets/images/
 

@@ -1,7 +1,6 @@
 import 'package:cached_network_image/cached_network_image.dart';
 import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
-import 'dart:ui';
 import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:async';
@@ -27,6 +26,7 @@ import '../services/offline_sync_service.dart';
 import '../widgets/notification_popup_dialog.dart';
 import '../widgets/attendance_success_dialog.dart';
 import '../widgets/offline_sync_banner.dart';
+import '../widgets/liquid_glass_box.dart';
 import '../services/app_update_service.dart';
 import 'package:package_info_plus/package_info_plus.dart';
 import '../config/api_config.dart';
@@ -592,8 +592,9 @@ class _DashboardScreenState extends State<DashboardScreen> {
       }
     } catch (e) {
       debugPrint("Error Fetch Dashboard (checking offline cache): $e");
-      final cached =
-          await OfflineSyncService().getCache('dashboard_summary_$_userId');
+      final cached = await OfflineSyncService().getCache(
+        'dashboard_summary_$_userId',
+      );
       if (cached != null && cached is Map && mounted) {
         final data = Map<String, dynamic>.from(cached);
         setState(() {
@@ -1140,33 +1141,66 @@ class _DashboardScreenState extends State<DashboardScreen> {
       ),
       bottomNavigationBar: Padding(
         padding: const EdgeInsets.only(left: 17, right: 17, bottom: 20),
-        child: ClipRRect(
-          borderRadius: BorderRadius.circular(30),
-          child: BackdropFilter(
-            filter: ImageFilter.blur(sigmaX: 10, sigmaY: 10),
-            child: Container(
-              padding: const EdgeInsets.symmetric(vertical: 6),
-              decoration: BoxDecoration(
-                color: Colors.white.withValues(alpha: 0.7),
-                borderRadius: BorderRadius.circular(30),
-                border: Border.all(color: Colors.white.withValues(alpha: 0.2)),
-                boxShadow: [
-                  BoxShadow(
-                    color: Colors.black.withValues(alpha: 0.05),
-                    blurRadius: 20,
-                    offset: const Offset(0, 10),
+        child: LiquidGlassBox(
+          borderRadius: 30,
+          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+          child: SizedBox(
+            height: 54,
+            child: Stack(
+              children: [
+                // Sliding liquid capsule indicator with ease animation
+                Positioned.fill(
+                  child: AnimatedAlign(
+                    duration: const Duration(milliseconds: 340),
+                    curve: Curves.easeInOutCubic,
+                    alignment: Alignment(-1.0 + (_currentIndex * 2.0 / 3.0), 0.0),
+                    child: FractionallySizedBox(
+                      widthFactor: 0.25,
+                      heightFactor: 1.0,
+                      child: Container(
+                        margin: const EdgeInsets.symmetric(horizontal: 2),
+                        decoration: BoxDecoration(
+                          borderRadius: BorderRadius.circular(24),
+                          color: Colors.white.withValues(alpha: 0.50),
+                          boxShadow: [
+                            BoxShadow(
+                              color: const Color(
+                                0xFF2B83F6,
+                              ).withValues(alpha: 0.14),
+                              blurRadius: 12,
+                              offset: const Offset(0, 3),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
                   ),
-                ],
-              ),
-              child: Row(
-                mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-                children: [
-                  _buildNavItem(Icons.home_rounded, "Beranda", 0),
-                  _buildNavItem(Icons.menu_book_rounded, "Berita", 1),
-                  _buildNavItem(Icons.access_time_filled_rounded, "Kinerja", 2),
-                  _buildNavItem(Icons.person_rounded, "Profil", 3),
-                ],
-              ),
+                ),
+                Row(
+                  children: [
+                    Expanded(
+                      child: _buildNavItem(Icons.home_rounded, "Beranda", 0),
+                    ),
+                    Expanded(
+                      child: _buildNavItem(
+                        Icons.menu_book_rounded,
+                        "Berita",
+                        1,
+                      ),
+                    ),
+                    Expanded(
+                      child: _buildNavItem(
+                        Icons.access_time_filled_rounded,
+                        "Kinerja",
+                        2,
+                      ),
+                    ),
+                    Expanded(
+                      child: _buildNavItem(Icons.person_rounded, "Profil", 3),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
         ),
@@ -1177,32 +1211,43 @@ class _DashboardScreenState extends State<DashboardScreen> {
   Widget _buildNavItem(IconData icon, String label, int index) {
     bool isSelected = _currentIndex == index;
     return GestureDetector(
+      behavior: HitTestBehavior.opaque,
       onTap: () {
+        if (_currentIndex == index) return;
         setState(() => _currentIndex = index);
         // Refresh user data (especially profile photo) when switching tabs
         _loadUserData();
       },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-        decoration: const BoxDecoration(color: Colors.transparent),
+      child: Center(
         child: Column(
-          // Changed to Column for text below icon
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(
-              icon,
-              color: isSelected ? const Color(0xFF2B83F6) : Colors.black54,
-              size: 24, // Slightly smaller to fit text
-            ),
-            const SizedBox(height: 4),
-            Text(
-              label,
-              style: GoogleFonts.poppins(
-                fontSize: 10, // Small text
-                fontWeight: isSelected ? FontWeight.w600 : FontWeight.normal,
-                color: isSelected ? const Color(0xFF2B83F6) : Colors.black54,
+            AnimatedScale(
+              scale: isSelected ? 1.08 : 1.0,
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeOutCubic,
+              child: Icon(
+                icon,
+                color:
+                    isSelected
+                        ? const Color(0xFF2B83F6)
+                        : const Color(0xFF1E293B).withValues(alpha: 0.72),
+                size: 23,
               ),
+            ),
+            const SizedBox(height: 3),
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 280),
+              curve: Curves.easeInOut,
+              style: GoogleFonts.poppins(
+                fontSize: 10,
+                fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                color:
+                    isSelected
+                        ? const Color(0xFF2B83F6)
+                        : const Color(0xFF1E293B).withValues(alpha: 0.75),
+              ),
+              child: Text(label),
             ),
           ],
         ),
@@ -1586,9 +1631,7 @@ class HomeTab extends StatelessWidget {
       child: Column(
         children: [
           // Banner sticky di atas profil
-          const OfflineSyncBanner(
-            margin: EdgeInsets.fromLTRB(16, 6, 16, 4),
-          ),
+          const OfflineSyncBanner(margin: EdgeInsets.fromLTRB(16, 6, 16, 4)),
           Expanded(
             child: RefreshIndicator(
               onRefresh: onRefresh,
@@ -1601,68 +1644,68 @@ class HomeTab extends StatelessWidget {
                     _buildHeader(context),
                     const SizedBox(height: 20),
                     _buildStatusCard(),
-              const SizedBox(height: 16),
-              _buildLocationCard(),
-              const SizedBox(height: 27),
-              _buildSectionTitle('Aktivitas Terbaru'),
-              const SizedBox(height: 20),
-              _buildRecentActivityList(),
-              const SizedBox(height: 27),
-              _buildSectionTitle('Menu Islami'),
-              const SizedBox(height: 12),
-              _buildServicesGrid(context),
-              const SizedBox(height: 24),
-              _buildNewsBanner(context),
-              const SizedBox(height: 24),
-              _buildSectionTitle('Menu Umum'),
-              const SizedBox(height: 12),
-              _buildGeneralMenuGrid(context),
-              // Show Education Menu Only If User Has Permission
-              if (AccessControl.can('can_access_education')) ...[
-                const SizedBox(height: 24),
-                _buildSectionTitle('Menu Pendidikan'),
-                const SizedBox(height: 12),
-                _buildEducationMenuGrid(context),
-              ],
-              // Show Tahfidz Menu If User Has Tahfidz or Tahfidz Monitoring Permission
-              if (AccessControl.can('can_access_tahfidz') ||
-                  AccessControl.can('can_access_tahfidz_monitoring') ||
-                  AccessControl.can('access_tahfidz_monitoring')) ...[
-                const SizedBox(height: 24),
-                _buildSectionTitle('Menu Tahfidz'),
-                const SizedBox(height: 12),
-                _buildTahfidzMenuGrid(context),
-              ],
-              // Show Kepala Bidang / Jabatan Menu Only If User Has Permission
-              if (AccessControl.can('can_access_kabid')) ...[
-                const SizedBox(height: 24),
-                _buildSectionTitle(_getKabidMenuTitle()),
-                const SizedBox(height: 12),
-                _buildKabidMenuGrid(context),
-              ],
-              // Show Kesantrian Menu Only If User Has Permission
-              if (AccessControl.can('can_access_kesantrian')) ...[
-                const SizedBox(height: 24),
-                _buildSectionTitle('Menu Kesantrian'),
-                const SizedBox(height: 12),
-                _buildKesantrianMenuGrid(context),
-              ],
-              // Show Homeroom Menu Only If User is Wali Kelas
-              if (isWaliKelas || AccessControl.can('is_wali_kelas')) ...[
-                const SizedBox(height: 24),
-                _buildSectionTitle('Menu Wali Kelas'),
-                const SizedBox(height: 12),
-                _buildHomeroomMenuGrid(context),
-              ],
-              const SizedBox(height: 110),
-            ],
+                    const SizedBox(height: 16),
+                    _buildLocationCard(),
+                    const SizedBox(height: 27),
+                    _buildSectionTitle('Aktivitas Terbaru'),
+                    const SizedBox(height: 20),
+                    _buildRecentActivityList(),
+                    const SizedBox(height: 27),
+                    _buildSectionTitle('Menu Islami'),
+                    const SizedBox(height: 12),
+                    _buildServicesGrid(context),
+                    const SizedBox(height: 24),
+                    _buildNewsBanner(context),
+                    const SizedBox(height: 24),
+                    _buildSectionTitle('Menu Umum'),
+                    const SizedBox(height: 12),
+                    _buildGeneralMenuGrid(context),
+                    // Show Education Menu Only If User Has Permission
+                    if (AccessControl.can('can_access_education')) ...[
+                      const SizedBox(height: 24),
+                      _buildSectionTitle('Menu Pendidikan'),
+                      const SizedBox(height: 12),
+                      _buildEducationMenuGrid(context),
+                    ],
+                    // Show Tahfidz Menu If User Has Tahfidz or Tahfidz Monitoring Permission
+                    if (AccessControl.can('can_access_tahfidz') ||
+                        AccessControl.can('can_access_tahfidz_monitoring') ||
+                        AccessControl.can('access_tahfidz_monitoring')) ...[
+                      const SizedBox(height: 24),
+                      _buildSectionTitle('Menu Tahfidz'),
+                      const SizedBox(height: 12),
+                      _buildTahfidzMenuGrid(context),
+                    ],
+                    // Show Kepala Bidang / Jabatan Menu Only If User Has Permission
+                    if (AccessControl.can('can_access_kabid')) ...[
+                      const SizedBox(height: 24),
+                      _buildSectionTitle(_getKabidMenuTitle()),
+                      const SizedBox(height: 12),
+                      _buildKabidMenuGrid(context),
+                    ],
+                    // Show Kesantrian Menu Only If User Has Permission
+                    if (AccessControl.can('can_access_kesantrian')) ...[
+                      const SizedBox(height: 24),
+                      _buildSectionTitle('Menu Kesantrian'),
+                      const SizedBox(height: 12),
+                      _buildKesantrianMenuGrid(context),
+                    ],
+                    // Show Homeroom Menu Only If User is Wali Kelas
+                    if (isWaliKelas || AccessControl.can('is_wali_kelas')) ...[
+                      const SizedBox(height: 24),
+                      _buildSectionTitle('Menu Wali Kelas'),
+                      const SizedBox(height: 12),
+                      _buildHomeroomMenuGrid(context),
+                    ],
+                    const SizedBox(height: 110),
+                  ],
+                ),
+              ),
+            ),
           ),
-        ),
+        ],
       ),
-    ),
-  ],
-),
-);
+    );
   }
 
   Widget _buildHeader(BuildContext context) {
