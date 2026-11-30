@@ -30,7 +30,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
   String _profilePhoto = '';
   int _positionLevel = 99;
   bool _pushNotifications = true;
-  String _appVersion = '1.5.7';
+  String _appVersion = '1.5.8';
   bool _isCheckingUpdate = false;
 
   @override

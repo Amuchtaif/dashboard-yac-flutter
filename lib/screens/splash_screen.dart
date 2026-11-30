@@ -19,7 +19,7 @@ class _SplashScreenState extends State<SplashScreen>
   late AnimationController _controller;
   late Animation<double> _fadeAnimation;
   late Animation<double> _scaleAnimation;
-  String _version = '1.5.5';
+  String _version = '1.5.8';
 
   @override
   void initState() {
