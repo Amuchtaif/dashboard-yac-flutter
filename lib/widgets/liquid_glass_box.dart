@@ -1,4 +1,4 @@
-import 'dart:ui';
+﻿import 'dart:ui';
 import 'package:flutter/material.dart';
 
 /// Liquid Glass container with configurable backdrop blur, saturation,
@@ -112,10 +112,26 @@ class _LiquidGlassBoxState extends State<LiquidGlassBox> {
     final g = 0.7152 * inv;
     final b = 0.0722 * inv;
     return [
-      r + s, g, b, 0, 0,
-      r, g + s, b, 0, 0,
-      r, g, b + s, 0, 0,
-      0, 0, 0, 1, 0,
+      r + s,
+      g,
+      b,
+      0,
+      0,
+      r,
+      g + s,
+      b,
+      0,
+      0,
+      r,
+      g,
+      b + s,
+      0,
+      0,
+      0,
+      0,
+      0,
+      1,
+      0,
     ];
   }
 
@@ -153,10 +169,7 @@ class _LiquidGlassBoxState extends State<LiquidGlassBox> {
       painter: _OuterShadowPainter(borderRadius: widget.borderRadius),
       child: ClipRRect(
         borderRadius: BorderRadius.circular(widget.borderRadius),
-        child: BackdropFilter(
-          filter: _buildImageFilter(),
-          child: tintedChild,
-        ),
+        child: BackdropFilter(filter: _buildImageFilter(), child: tintedChild),
       ),
     );
   }
