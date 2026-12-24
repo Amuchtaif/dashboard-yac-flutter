@@ -11,6 +11,11 @@ import './setoran_tahfidz_screen.dart';
 import './catatan_setoran_screen.dart';
 import '../../widgets/offline_sync_banner.dart';
 
+String _safeInitial(dynamic value) {
+  final str = value?.toString().trim() ?? '';
+  return str.isEmpty ? '?' : str.substring(0, 1).toUpperCase();
+}
+
 class AbsensiTahfidzScreen extends StatefulWidget {
   const AbsensiTahfidzScreen({super.key});
 
@@ -72,6 +77,19 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
       }
     } catch (e) {
       debugPrint('Error fetching coordinator student data: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal memuat data absensi: $e'),
+            backgroundColor: Colors.red,
+            action: SnackBarAction(
+              label: 'Coba Lagi',
+              textColor: Colors.white,
+              onPressed: _fetchCoordinatorData,
+            ),
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -103,6 +121,7 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
       id = int.tryParse(rawId);
     }
     String? name = prefs.getString('fullName') ?? prefs.getString('full_name');
+    if (!mounted) return;
     setState(() => _teacherId = id);
 
     if (!_isKoordinator && _teacherId != null) {
@@ -122,12 +141,14 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
   }
 
   Future<void> _checkHalaqohStatus() async {
+    if (!mounted) return;
     setState(() => _isLoading = true);
     try {
       final history = await _service.getTeacherAttendanceHistory(
         teacherId: _teacherId,
         date: DateFormat('yyyy-MM-dd').format(DateTime.now()),
       );
+      if (!mounted) return;
 
       if (history.isNotEmpty) {
         // Mencari apakah ada sesi yang masih aktif (belum check-out)
@@ -196,6 +217,7 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
       notes: _selectedJadwal,
       time: DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now()),
     );
+    if (!mounted) return;
     setState(() => _isSubmitting = false);
 
     if (result['success'] == true) {
@@ -276,7 +298,7 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
           ),
     );
 
-    if (confirm != true) return;
+    if (confirm != true || !mounted) return;
 
     setState(() => _isSubmitting = true);
     final result = await _service.submitTeacherAttendance(
@@ -286,6 +308,7 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
           _selectedSession, // Kirimkan informasi sesi agar backend tidak salah tutup
       time: DateFormat('yyyy-MM-dd HH:mm:ss').format(DateTime.now()),
     );
+    if (!mounted) return;
     setState(() => _isSubmitting = false);
 
     if (result['success'] == true) {
@@ -384,6 +407,19 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
       }
     } catch (e) {
       debugPrint("Error fetching students: $e");
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text('Gagal memuat daftar santri: $e'),
+            backgroundColor: Colors.red,
+            action: SnackBarAction(
+              label: 'Coba Lagi',
+              textColor: Colors.white,
+              onPressed: _fetchStudents,
+            ),
+          ),
+        );
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -636,8 +672,16 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
                         SliverPersistentHeader(
                           pinned: true,
                           delegate: _StickyHeaderDelegate(
-                            minHeight: 195,
-                            maxHeight: 195,
+                            minHeight: (195 *
+                                    MediaQuery.textScalerOf(context)
+                                        .scale(1.0)
+                                        .clamp(1.0, 2.0))
+                                .ceilToDouble(),
+                            maxHeight: (195 *
+                                    MediaQuery.textScalerOf(context)
+                                        .scale(1.0)
+                                        .clamp(1.0, 2.0))
+                                .ceilToDouble(),
                             child: Container(
                               color: Colors.grey[100],
                               padding: const EdgeInsets.only(
@@ -753,10 +797,14 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
                         }
 
                         return Expanded(
-                          child: GestureDetector(
-                            onTap:
-                                () => setState(() => _selectedJadwal = jadwal),
-                            child: AnimatedContainer(
+                          child: Semantics(
+                            button: true,
+                            selected: isSelected,
+                            label: 'Pilih jadwal halaqoh $jadwal',
+                            child: GestureDetector(
+                              onTap:
+                                  () => setState(() => _selectedJadwal = jadwal),
+                              child: AnimatedContainer(
                               duration: const Duration(milliseconds: 200),
                               margin: const EdgeInsets.symmetric(horizontal: 4),
                               padding: const EdgeInsets.symmetric(vertical: 16),
@@ -814,6 +862,7 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
                                 ],
                               ),
                             ),
+                          ),
                           ),
                         );
                       }).toList(),
@@ -1313,7 +1362,7 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
                                 alpha: 0.1,
                               ),
                               child: Text(
-                                studentName.substring(0, 1).toUpperCase(),
+                                _safeInitial(studentName),
                                 style: GoogleFonts.outfit(
                                   fontWeight: FontWeight.w900,
                                   color: statusColor,
@@ -1446,54 +1495,64 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
     bool isSelected = currentStatus.toUpperCase() == label;
 
     return Expanded(
-      child: GestureDetector(
-        onTap:
-            _isAttendanceSubmitted
-                ? null
-                : () {
-                  setState(() {
-                    final stateLabel =
-                        label.substring(0, 1) +
-                        label.substring(1).toLowerCase();
-                    _attendanceStatus[id] = stateLabel;
-                  });
-                },
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 200),
-          curve: Curves.easeOutCubic,
-          padding: const EdgeInsets.symmetric(vertical: 8),
-          decoration: BoxDecoration(
-            color: isSelected ? color : color.withValues(alpha: 0.06),
-            borderRadius: BorderRadius.circular(14),
-            boxShadow:
-                isSelected
-                    ? [
-                      BoxShadow(
-                        color: color.withValues(alpha: 0.2),
-                        blurRadius: 8,
-                        offset: const Offset(0, 4),
-                      ),
-                    ]
-                    : [],
-          ),
-          child: Column(
-            children: [
-              Icon(
-                icon,
-                size: 18,
-                color: isSelected ? Colors.white : color.withValues(alpha: 0.6),
+      child: Semantics(
+        button: true,
+        selected: isSelected,
+        label: 'Status $label',
+        child: GestureDetector(
+          onTap:
+              _isAttendanceSubmitted
+                  ? null
+                  : () {
+                    setState(() {
+                      final stateLabel =
+                          label.isEmpty
+                              ? ''
+                              : label[0] + label.substring(1).toLowerCase();
+                      _attendanceStatus[id] = stateLabel;
+                    });
+                  },
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(minHeight: 48),
+            child: AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              curve: Curves.easeOutCubic,
+              padding: const EdgeInsets.symmetric(vertical: 8),
+              decoration: BoxDecoration(
+                color: isSelected ? color : color.withValues(alpha: 0.06),
+                borderRadius: BorderRadius.circular(14),
+                boxShadow:
+                    isSelected
+                        ? [
+                          BoxShadow(
+                            color: color.withValues(alpha: 0.2),
+                            blurRadius: 8,
+                            offset: const Offset(0, 4),
+                          ),
+                        ]
+                        : [],
               ),
-              const SizedBox(height: 6),
-              Text(
-                label,
-                style: GoogleFonts.outfit(
-                  fontSize: 10,
-                  fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
-                  color: isSelected ? Colors.white : color.withValues(alpha: 0.7),
-                  letterSpacing: 0.5,
-                ),
+              child: Column(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(
+                    icon,
+                    size: 18,
+                    color: isSelected ? Colors.white : color.withValues(alpha: 0.6),
+                  ),
+                  const SizedBox(height: 6),
+                  Text(
+                    label,
+                    style: GoogleFonts.outfit(
+                      fontSize: 10,
+                      fontWeight: isSelected ? FontWeight.w800 : FontWeight.w600,
+                      color: isSelected ? Colors.white : color.withValues(alpha: 0.7),
+                      letterSpacing: 0.5,
+                    ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),
@@ -1712,8 +1771,16 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
                 SliverPersistentHeader(
                   pinned: true,
                   delegate: _StickyHeaderDelegate(
-                    minHeight: 154,
-                    maxHeight: 154,
+                    minHeight: (154 *
+                            MediaQuery.textScalerOf(context)
+                                .scale(1.0)
+                                .clamp(1.0, 2.0))
+                        .ceilToDouble(),
+                    maxHeight: (154 *
+                            MediaQuery.textScalerOf(context)
+                                .scale(1.0)
+                                .clamp(1.0, 2.0))
+                        .ceilToDouble(),
                     child: Container(
                       color: Colors.grey[100],
                       padding: const EdgeInsets.only(top: 16, bottom: 8),
@@ -1964,7 +2031,7 @@ class _AbsensiTahfidzScreenState extends State<AbsensiTahfidzScreen> {
               radius: 20,
               backgroundColor: statusColor.withValues(alpha: 0.1),
               child: Text(
-                studentName.substring(0, 1).toUpperCase(),
+                _safeInitial(studentName),
                 style: GoogleFonts.poppins(
                   fontWeight: FontWeight.bold,
                   color: statusColor,
@@ -2068,6 +2135,7 @@ class _AddStudentBottomSheetState extends State<_AddStudentBottomSheet> {
   List<dynamic> _allStudents = [];
   List<dynamic> _foundStudents = [];
   bool _searching = true;
+  String? _errorMessage;
 
   @override
   void initState() {
@@ -2075,7 +2143,19 @@ class _AddStudentBottomSheetState extends State<_AddStudentBottomSheet> {
     _loadAllStudents();
   }
 
+  @override
+  void dispose() {
+    _findController.dispose();
+    super.dispose();
+  }
+
   Future<void> _loadAllStudents() async {
+    if (mounted) {
+      setState(() {
+        _searching = true;
+        _errorMessage = null;
+      });
+    }
     try {
       final list = await _service.getStudents();
       if (mounted) {
@@ -2086,7 +2166,12 @@ class _AddStudentBottomSheetState extends State<_AddStudentBottomSheet> {
         });
       }
     } catch (e) {
-      if (mounted) setState(() => _searching = false);
+      if (mounted) {
+        setState(() {
+          _searching = false;
+          _errorMessage = 'Gagal memuat daftar santri';
+        });
+      }
     }
   }
 
@@ -2112,7 +2197,8 @@ class _AddStudentBottomSheetState extends State<_AddStudentBottomSheet> {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: MediaQuery.of(context).size.height * 0.8,
+      height: MediaQuery.sizeOf(context).height * 0.8,
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
       decoration: const BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.only(
@@ -2146,6 +2232,7 @@ class _AddStudentBottomSheetState extends State<_AddStudentBottomSheet> {
                 IconButton(
                   onPressed: () => Navigator.pop(context),
                   icon: const Icon(Icons.close_rounded),
+                  tooltip: 'Tutup',
                 ),
               ],
             ),
@@ -2172,6 +2259,34 @@ class _AddStudentBottomSheetState extends State<_AddStudentBottomSheet> {
             child:
                 _searching
                     ? const Center(child: CircularProgressIndicator())
+                    : _errorMessage != null
+                    ? Center(
+                      child: Padding(
+                        padding: const EdgeInsets.all(24),
+                        child: Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(
+                              Icons.error_outline_rounded,
+                              size: 48,
+                              color: Colors.red[300],
+                            ),
+                            const SizedBox(height: 12),
+                            Text(
+                              _errorMessage!,
+                              textAlign: TextAlign.center,
+                              style: GoogleFonts.poppins(color: Colors.grey[700]),
+                            ),
+                            const SizedBox(height: 12),
+                            ElevatedButton.icon(
+                              onPressed: _loadAllStudents,
+                              icon: const Icon(Icons.refresh_rounded),
+                              label: const Text('Coba Lagi'),
+                            ),
+                          ],
+                        ),
+                      ),
+                    )
                     : _foundStudents.isEmpty
                     ? Center(
                       child: Text(
@@ -2200,15 +2315,13 @@ class _AddStudentBottomSheetState extends State<_AddStudentBottomSheet> {
                           leading: CircleAvatar(
                             backgroundColor: Colors.grey[100],
                             child: Text(
-                              (s['nama_siswa'] ??
-                                      s['nama_santri'] ??
-                                      s['nama_lengkap'] ??
-                                      s['full_name'] ??
-                                      s['name'] ??
-                                      '?')
-                                  .toString()
-                                  .substring(0, 1)
-                                  .toUpperCase(),
+                              _safeInitial(
+                                s['nama_siswa'] ??
+                                    s['nama_santri'] ??
+                                    s['nama_lengkap'] ??
+                                    s['full_name'] ??
+                                    s['name'],
+                              ),
                             ),
                           ),
                           title: Text(
@@ -2240,6 +2353,7 @@ class _AddStudentBottomSheetState extends State<_AddStudentBottomSheet> {
                                     onPressed: () => widget.onSelected(id),
                                     icon: const Icon(Icons.add_circle_outline),
                                     color: Colors.blueAccent,
+                                    tooltip: 'Tambahkan santri',
                                   ),
                         );
                       },
@@ -2273,7 +2387,12 @@ class _StickyHeaderDelegate extends SliverPersistentHeaderDelegate {
     double shrinkOffset,
     bool overlapsContent,
   ) {
-    return SizedBox.expand(child: child);
+    return SizedBox.expand(
+      child: SingleChildScrollView(
+        physics: const ClampingScrollPhysics(),
+        child: child,
+      ),
+    );
   }
 
   @override

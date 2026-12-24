@@ -1,6 +1,6 @@
 import 'dart:async';
-import 'dart:io';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -8,6 +8,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../models/exam_model.dart';
 import '../../services/omr_scanner_service.dart';
+import '../../utils/web_frame_capture.dart';
 import 'omr_result_review_screen.dart';
 
 class OmrCameraScannerScreen extends StatefulWidget {
@@ -36,6 +37,7 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
   // Bila user menekan shutter sebelum frame QR terbaru masuk, tangkap frame berikutnya langsung
   bool _pendingDirectCapture = false;
   Timer? _captureTimeoutTimer;
+  Timer? _webLiveTimer;
 
   // State QR & frame kamera live terakhir
   OmrQrPayload? _detectedQrPayload;
@@ -50,6 +52,9 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
   bool _isAnalyzingLiveFrame = false;
   DateTime _lastLiveAnalysisTime = DateTime.fromMillisecondsSinceEpoch(0);
   OmrScanResult? _liveResult;
+  Uint8List? _liveFrameBytes;
+  List<Point2D>? _liveQrCorners;
+  DateTime? _liveResultTime;
 
   @override
   void initState() {
@@ -58,14 +63,21 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
       detectionSpeed: DetectionSpeed.unrestricted,
       facing: CameraFacing.back,
       torchEnabled: false,
-      returnImage: true,
+      returnImage: !kIsWeb,
       formats: const [BarcodeFormat.qrCode],
-      cameraResolution: const Size(1920, 1080),
+      cameraResolution: kIsWeb ? null : const Size(1920, 1080),
     );
+    if (kIsWeb) {
+      _webLiveTimer = Timer.periodic(
+        const Duration(milliseconds: 650),
+        (_) => _pollWebLiveFrame(),
+      );
+    }
   }
 
   @override
   void dispose() {
+    _webLiveTimer?.cancel();
     _captureTimeoutTimer?.cancel();
     _scannerController.dispose();
     super.dispose();
@@ -112,6 +124,17 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
           st != null ? st.namaSiswa : 'Santri #${matchedPayload.studentId}';
     }
 
+    // Pada Flutter Web, MobileScanner tidak menyertakan capture.image,
+    // sehingga kita ambil frame langsung dari elemen <video> aktif.
+    if (kIsWeb && (frameBytes == null || frameBytes.isEmpty)) {
+      _handleWebFrameCapture(
+        qrCorners: qrCorners.length >= 4 ? qrCorners : null,
+        qrRaw: matchedPayload.raw,
+        isPackageMismatch: isPackageMismatch,
+      );
+      return;
+    }
+
     if (frameBytes != null && frameBytes.isNotEmpty) {
       _latestFrameBytes = frameBytes;
       _latestQrCorners = qrCorners.length >= 4 ? qrCorners : null;
@@ -127,6 +150,9 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
         _detectedStudentName = studentName;
         if (!isSamePayload) {
           _liveResult = null;
+          _liveFrameBytes = null;
+          _liveQrCorners = null;
+          _liveResultTime = null;
           _stableMatchFrames = 0;
           _lastStableSignature = null;
         }
@@ -158,6 +184,119 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
     }
   }
 
+  void _applyDetectedQr(OmrQrPayload payload, List<Point2D>? qrCorners) {
+    final isSamePayload = _detectedQrPayload?.raw == payload.raw;
+    final isPackageMismatch =
+        payload.packageId != widget.packageDetail.package.id;
+
+    String? studentName;
+    String? warnMsg;
+    if (isPackageMismatch) {
+      warnMsg =
+          'Perhatian: LJK ini milik Paket #${payload.packageId}, bukan paket aktif (#${widget.packageDetail.package.id}).';
+    } else if (payload.isBlankLjk) {
+      studentName = 'LJK Kosong (Pilih Santri Manual)';
+    } else {
+      final st = widget.packageDetail.getStudent(payload.studentId);
+      studentName = st != null ? st.namaSiswa : 'Santri #${payload.studentId}';
+    }
+
+    if (qrCorners != null && qrCorners.length >= 4) {
+      _latestQrCorners = qrCorners;
+    }
+
+    if (!isSamePayload ||
+        _warningMessage != warnMsg ||
+        _detectedStudentName != studentName) {
+      setState(() {
+        _detectedQrPayload = payload;
+        _warningMessage = warnMsg;
+        _detectedStudentName = studentName;
+        if (!isSamePayload) {
+          _liveResult = null;
+          _liveFrameBytes = null;
+          _liveQrCorners = null;
+          _liveResultTime = null;
+          _stableMatchFrames = 0;
+          _lastStableSignature = null;
+        }
+      });
+    }
+  }
+
+  Future<void> _pollWebLiveFrame() async {
+    if (!mounted || _isFinalizingCapture || _isAnalyzingLiveFrame) return;
+
+    final webBytes = await captureWebVideoFrame();
+    if (!mounted || webBytes == null || webBytes.isEmpty) return;
+
+    // Dekode QR Web (BarcodeDetector / jsQR) sebelum menilai LJK agar layar non-LJK tidak ikut dinilai
+    final webQr = await decodeQrFromWebVideo();
+    if (!mounted) return;
+    if (webQr != null) {
+      final payload = OmrQrPayload.tryParse(webQr.rawValue);
+      if (payload != null) {
+        final corners =
+            webQr.corners.length >= 4
+                ? webQr.corners.map((c) => Point2D(c[0], c[1])).toList()
+                : null;
+        _applyDetectedQr(payload, corners);
+      }
+    }
+
+    _latestFrameBytes = webBytes;
+    _latestFrameTime = DateTime.now();
+
+    if (_pendingDirectCapture) {
+      _pendingDirectCapture = false;
+      _captureTimeoutTimer?.cancel();
+      await _finalizeCapturedBytes(webBytes, qrCorners: _latestQrCorners);
+      return;
+    }
+
+    // Hanya jalankan evaluasi Live AR setelah QR LJK valid terdeteksi
+    if (_detectedQrPayload != null && _warningMessage == null) {
+      await _runRealtimeAnalysis(
+        frameBytes: webBytes,
+        qrCorners: _latestQrCorners,
+        qrRaw: _detectedQrPayload!.raw,
+      );
+    }
+  }
+
+  Future<void> _handleWebFrameCapture({
+    required List<Point2D>? qrCorners,
+    required String qrRaw,
+    required bool isPackageMismatch,
+  }) async {
+    if (_isFinalizingCapture || _isAnalyzingLiveFrame) return;
+    final elapsedMs =
+        DateTime.now().difference(_lastLiveAnalysisTime).inMilliseconds;
+    if (!_pendingDirectCapture && elapsedMs < 420) return;
+
+    final webBytes = await captureWebVideoFrame();
+    if (!mounted || webBytes == null || webBytes.isEmpty) return;
+
+    _latestFrameBytes = webBytes;
+    _latestQrCorners = qrCorners;
+    _latestFrameTime = DateTime.now();
+
+    if (_pendingDirectCapture) {
+      _pendingDirectCapture = false;
+      _captureTimeoutTimer?.cancel();
+      await _finalizeCapturedBytes(webBytes, qrCorners: qrCorners);
+      return;
+    }
+
+    if (!isPackageMismatch) {
+      await _runRealtimeAnalysis(
+        frameBytes: webBytes,
+        qrCorners: qrCorners,
+        qrRaw: qrRaw,
+      );
+    }
+  }
+
   Future<void> _runRealtimeAnalysis({
     required Uint8List frameBytes,
     required List<Point2D>? qrCorners,
@@ -176,12 +315,15 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
       );
 
       if (!mounted || _isFinalizingCapture) return;
-      // Pastikan frame masih untuk lembar QR yang sama
-      if (_detectedQrPayload?.raw != qrRaw) return;
+      // Pastikan frame masih untuk lembar QR yang sama (kecuali mode polling web tanpa QR)
+      if (qrRaw != 'WEB_LIVE' && _detectedQrPayload?.raw != qrRaw) return;
 
       if (result.isValidGrid) {
         setState(() {
           _liveResult = result;
+          _liveFrameBytes = frameBytes;
+          _liveQrCorners = qrCorners;
+          _liveResultTime = DateTime.now();
         });
 
         // Cek stabilitas untuk fitur Auto-Capture jika diaktifkan
@@ -220,6 +362,26 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
     if (_isFinalizingCapture) return;
 
     final now = DateTime.now();
+
+    // Prioritaskan frame & sudut yang sudah terkunci benar di Live Preview
+    // agar hasil Capture 100% konsisten dengan yang terlihat di AR overlay!
+    final hasLockedLiveFrame =
+        _liveResult != null &&
+        _liveResult!.isValidGrid &&
+        _liveResult!.detectedCorners.length == 4 &&
+        _liveFrameBytes != null &&
+        _liveResultTime != null &&
+        now.difference(_liveResultTime!).inMilliseconds < 2500;
+
+    if (hasLockedLiveFrame) {
+      await _finalizeCapturedBytes(
+        _liveFrameBytes!,
+        qrCorners: _liveQrCorners,
+        prelockedCorners: _liveResult!.detectedCorners,
+      );
+      return;
+    }
+
     final hasFreshFrame =
         _latestFrameBytes != null &&
         _latestFrameTime != null &&
@@ -231,6 +393,30 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
         qrCorners: _latestQrCorners,
       );
       return;
+    }
+
+    // Pada Flutter Web, langsung ambil frame dari <video> kamera aktif meskipun QR belum ter-decode
+    if (kIsWeb) {
+      final webBytes = await captureWebVideoFrame();
+      if (!mounted) return;
+      if (webBytes != null && webBytes.isNotEmpty) {
+        if (_detectedQrPayload == null) {
+          final webQr = await decodeQrFromWebImageBytes(webBytes);
+          if (!mounted) return;
+          if (webQr != null) {
+            final payload = OmrQrPayload.tryParse(webQr.rawValue);
+            if (payload != null) {
+              final corners =
+                  webQr.corners.length >= 4
+                      ? webQr.corners.map((c) => Point2D(c[0], c[1])).toList()
+                      : null;
+              _applyDetectedQr(payload, corners);
+            }
+          }
+        }
+        await _finalizeCapturedBytes(webBytes, qrCorners: _latestQrCorners);
+        return;
+      }
     }
 
     // Jika frame fresh belum diterima, tunggu sejenak maksimal 800ms untuk frame kamera berikutnya
@@ -263,6 +449,7 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
   Future<void> _finalizeCapturedBytes(
     Uint8List rawBytes, {
     List<Point2D>? qrCorners,
+    List<Point2D>? prelockedCorners,
   }) async {
     if (_isFinalizingCapture) return;
 
@@ -328,6 +515,7 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
         omrLayout: widget.packageDetail.omrLayout,
         answerKeys: widget.packageDetail.answerKeys,
         qrCorners: qrCorners,
+        prelockedCorners: prelockedCorners,
         annotateImage: true,
       );
 
@@ -357,6 +545,9 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
           _detectedStudentName = null;
           _warningMessage = null;
           _liveResult = null;
+          _liveFrameBytes = null;
+          _liveQrCorners = null;
+          _liveResultTime = null;
           _latestFrameBytes = null;
           _latestQrCorners = null;
           _stableMatchFrames = 0;
@@ -399,37 +590,55 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
       if (picked == null) return;
       if (!mounted) return;
 
-      // Coba deteksi QR Code langsung dari foto galeri (jika platform mendukung)
-      try {
-        final barcodeResult = await _scannerController.analyzeImage(
-          picked.path,
-        );
-        if (barcodeResult != null) {
-          for (final b in barcodeResult.barcodes) {
-            final raw = b.rawValue;
-            if (raw != null && raw.startsWith('YAC|')) {
-              final payload = OmrQrPayload.tryParse(raw);
-              if (payload != null) {
-                _detectedQrPayload = payload;
-                _latestQrCorners =
-                    b.corners.length >= 4
-                        ? b.corners.map((o) => Point2D(o.dx, o.dy)).toList()
-                        : null;
-                if (payload.studentId > 0) {
-                  final st = widget.packageDetail.getStudent(payload.studentId);
-                  _detectedStudentName =
-                      st?.namaSiswa ?? 'Santri #${payload.studentId}';
+      // Coba deteksi QR Code langsung dari foto galeri (hanya platform non-web)
+      if (!kIsWeb) {
+        try {
+          final barcodeResult = await _scannerController.analyzeImage(
+            picked.path,
+          );
+          if (barcodeResult != null) {
+            for (final b in barcodeResult.barcodes) {
+              final raw = b.rawValue;
+              if (raw != null && raw.startsWith('YAC|')) {
+                final payload = OmrQrPayload.tryParse(raw);
+                if (payload != null) {
+                  _detectedQrPayload = payload;
+                  _latestQrCorners =
+                      b.corners.length >= 4
+                          ? b.corners.map((o) => Point2D(o.dx, o.dy)).toList()
+                          : null;
+                  if (payload.studentId > 0) {
+                    final st = widget.packageDetail.getStudent(
+                      payload.studentId,
+                    );
+                    _detectedStudentName =
+                        st?.namaSiswa ?? 'Santri #${payload.studentId}';
+                  }
+                  break;
                 }
-                break;
               }
             }
           }
+        } catch (_) {
+          // Simulator / perangkat tertentu melempar UnsupportedError untuk analyzeImage
         }
-      } catch (_) {
-        // Simulator / perangkat tertentu melempar UnsupportedError untuk analyzeImage
       }
 
-      final bytes = await File(picked.path).readAsBytes();
+      final bytes = await picked.readAsBytes();
+      if (kIsWeb && _detectedQrPayload == null) {
+        final webQr = await decodeQrFromWebImageBytes(bytes);
+        if (!mounted) return;
+        if (webQr != null) {
+          final payload = OmrQrPayload.tryParse(webQr.rawValue);
+          if (payload != null) {
+            final corners =
+                webQr.corners.length >= 4
+                    ? webQr.corners.map((c) => Point2D(c[0], c[1])).toList()
+                    : null;
+            _applyDetectedQr(payload, corners);
+          }
+        }
+      }
       await _finalizeCapturedBytes(bytes, qrCorners: _latestQrCorners);
     } catch (e) {
       if (!mounted) return;
@@ -453,12 +662,84 @@ class _OmrCameraScannerScreenState extends State<OmrCameraScannerScreen> {
       backgroundColor: Colors.black,
       body: Stack(
         children: [
-          // 1. Live Camera Preview (MobileScanner with Tap-To-Focus)
+          // 1. Live Camera Preview (MobileScanner with Tap-To-Focus & Web fallback UI)
           MobileScanner(
             controller: _scannerController,
             fit: BoxFit.cover,
-            tapToFocus: true,
+            tapToFocus: !kIsWeb,
             onDetect: _onDetectBarcode,
+            errorBuilder: (context, error) {
+              String reason;
+              if (error.errorCode == MobileScannerErrorCode.permissionDenied) {
+                reason =
+                    'Izin kamera ditolak oleh browser atau diblokir oleh header Permissions-Policy server.';
+              } else if (error.errorCode ==
+                  MobileScannerErrorCode.unsupported) {
+                reason = 'Kamera live tidak didukung pada browser/perangkat ini.';
+              } else {
+                final detail = error.errorDetails?.message;
+                reason =
+                    detail != null && detail.isNotEmpty
+                        ? detail
+                        : 'Kamera gagal dibuka (${error.errorCode.name}).';
+              }
+              return Center(
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 28),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      const Icon(
+                        Icons.videocam_off_rounded,
+                        color: Colors.white54,
+                        size: 48,
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        'Kamera Tidak Tersedia',
+                        style: GoogleFonts.poppins(
+                          color: Colors.white,
+                          fontSize: 16,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 6),
+                      Text(
+                        reason,
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.poppins(
+                          color: Colors.white70,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        onPressed: _pickFromGalleryAndProcess,
+                        icon: const Icon(Icons.photo_library_rounded, size: 18),
+                        label: Text(
+                          'Upload / Pilih Foto LJK',
+                          style: GoogleFonts.poppins(
+                            fontWeight: FontWeight.w600,
+                            fontSize: 13,
+                          ),
+                        ),
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: const Color(0xFF2563EB),
+                          foregroundColor: Colors.white,
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 18,
+                            vertical: 12,
+                          ),
+                          shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
           ),
 
           // 2. Viewfinder Guides

@@ -49,6 +49,7 @@ class _DetailHalaqahPimpinanScreenState extends State<DetailHalaqahPimpinanScree
       if (response.statusCode == 200) {
         final res = jsonDecode(response.body);
         if (res['success'] == true) {
+          if (!mounted) return;
           setState(() {
             _halaqahData = res['data']?['info'] ?? res['data']?['halaqah'] ?? {};
             _students = res['data']?['students'] ?? [];
@@ -57,11 +58,13 @@ class _DetailHalaqahPimpinanScreenState extends State<DetailHalaqahPimpinanScree
           return;
         }
       }
+      if (!mounted) return;
       setState(() {
         _errorMessage = "Gagal memuat detail halaqah.";
         _isLoading = false;
       });
     } catch (e) {
+      if (!mounted) return;
       setState(() {
         _errorMessage = "Kesalahan koneksi: $e";
         _isLoading = false;
@@ -86,6 +89,7 @@ class _DetailHalaqahPimpinanScreenState extends State<DetailHalaqahPimpinanScree
           ),
           child: IconButton(
             icon: const Icon(Icons.arrow_back_ios_new, color: Color(0xFF0D9488), size: 14),
+            tooltip: 'Kembali',
             onPressed: () => Navigator.pop(context),
           ),
         ),
@@ -257,7 +261,7 @@ class _DetailHalaqahPimpinanScreenState extends State<DetailHalaqahPimpinanScree
           const SizedBox(height: 8),
           Text(
             label, 
-            style: GoogleFonts.poppins(fontSize: 8.5, color: const Color(0xFF64748B), fontWeight: FontWeight.w500),
+            style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF64748B), fontWeight: FontWeight.w500),
             textAlign: TextAlign.center,
           ),
           const SizedBox(height: 2),
@@ -328,7 +332,7 @@ class _DetailHalaqahPimpinanScreenState extends State<DetailHalaqahPimpinanScree
               padding: const EdgeInsets.only(top: 4.0),
               child: Text(
                 "Kelas: ${student['kelas'] ?? '-'} • Baseline: ${student['baseline_juz'] ?? 0} Juz", 
-                style: GoogleFonts.poppins(fontSize: 10.5, color: const Color(0xFF64748B), fontWeight: FontWeight.w500),
+                style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF64748B), fontWeight: FontWeight.w500),
               ),
             ),
             trailing: Row(
@@ -345,7 +349,7 @@ class _DetailHalaqahPimpinanScreenState extends State<DetailHalaqahPimpinanScree
                     const SizedBox(height: 2),
                     Text(
                       "Terakhir: ${student['last_setor_date'] ?? '-'}", 
-                      style: GoogleFonts.poppins(fontSize: 8.5, color: const Color(0xFF94A3B8), fontWeight: FontWeight.w500),
+                      style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF94A3B8), fontWeight: FontWeight.w500),
                     ),
                   ],
                 ),

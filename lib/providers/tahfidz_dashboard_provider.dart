@@ -12,6 +12,7 @@ class TahfidzDashboardProvider with ChangeNotifier {
     'unit': '',
     'kelas': '',
     'halaqah_id': '',
+    'halaqah_name': '',
     'pengampu_id': '',
     'date': '',
     'search': '',
@@ -23,7 +24,6 @@ class TahfidzDashboardProvider with ChangeNotifier {
   Map<String, dynamic> _progress = {};
   Map<String, dynamic> _distribution = {};
   List<dynamic> _attentionList = [];
-  List<dynamic> _comparison = [];
   List<dynamic> _rankings = [];
   Map<String, dynamic> _healthScore = {};
   List<dynamic> _activities = [];
@@ -38,7 +38,6 @@ class TahfidzDashboardProvider with ChangeNotifier {
   Map<String, dynamic> get progress => _progress;
   Map<String, dynamic> get distribution => _distribution;
   List<dynamic> get attentionList => _attentionList;
-  List<dynamic> get comparison => _comparison;
   List<dynamic> get rankings => _rankings;
   Map<String, dynamic> get healthScore => _healthScore;
   List<dynamic> get activities => _activities;
@@ -47,11 +46,18 @@ class TahfidzDashboardProvider with ChangeNotifier {
     _filters['date'] = DateTime.now().toIso8601String().split('T')[0];
   }
 
-  void updateFilter(String key, dynamic value, int userId) {
+  void updateFilter(String key, dynamic value, int userId, {String? label}) {
     _filters[key] = value ?? '';
-    // If unit changes, clear class filter
+    // If unit changes, clear class & halaqah filters
     if (key == 'unit') {
       _filters['kelas'] = '';
+      _filters['halaqah_id'] = '';
+      _filters['halaqah_name'] = '';
+    } else if (key == 'kelas') {
+      _filters['halaqah_id'] = '';
+      _filters['halaqah_name'] = '';
+    } else if (key == 'halaqah_id') {
+      _filters['halaqah_name'] = label ?? '';
     }
     notifyListeners();
     fetchDashboardData(userId);
@@ -62,6 +68,7 @@ class TahfidzDashboardProvider with ChangeNotifier {
       'unit': '',
       'kelas': '',
       'halaqah_id': '',
+      'halaqah_name': '',
       'pengampu_id': '',
       'date': DateTime.now().toIso8601String().split('T')[0],
       'search': '',
@@ -84,7 +91,6 @@ class TahfidzDashboardProvider with ChangeNotifier {
         _repository.getPimpinanDashboard(userId, {'action': 'progress_hafalan', ..._filters}),
         _repository.getPimpinanDashboard(userId, {'action': 'distribusi_hafalan', ..._filters}),
         _repository.getPimpinanDashboard(userId, {'action': 'attention_needed', ..._filters}),
-        _repository.getPimpinanDashboard(userId, {'action': 'compare_units', ..._filters}),
         _repository.getPimpinanDashboard(userId, {'action': 'ranking', ..._filters}),
         _repository.getPimpinanDashboard(userId, {'action': 'health_score', ..._filters}),
         _repository.getPimpinanDashboard(userId, {'action': 'live_activity', 'limit': '15', ..._filters}),
@@ -115,24 +121,19 @@ class TahfidzDashboardProvider with ChangeNotifier {
         _attentionList = results[4]['data'] ?? [];
       }
 
-      // Parse Compare Units
-      if (results[5]['success'] == true) {
-        _comparison = results[5]['data'] ?? [];
-      }
-
       // Parse Rankings
-      if (results[6]['success'] == true) {
-        _rankings = results[6]['data'] ?? [];
+      if (results[5]['success'] == true) {
+        _rankings = results[5]['data'] ?? [];
       }
 
       // Parse Health Score
-      if (results[7]['success'] == true) {
-        _healthScore = results[7]['data'] ?? {};
+      if (results[6]['success'] == true) {
+        _healthScore = results[6]['data'] ?? {};
       }
 
       // Parse Activities
-      if (results[8]['success'] == true) {
-        _activities = results[8]['data'] ?? [];
+      if (results[7]['success'] == true) {
+        _activities = results[7]['data'] ?? [];
       }
 
       _errorMessage = null;
@@ -164,20 +165,20 @@ class TahfidzDashboardProvider with ChangeNotifier {
   }
 
   // Fetch monitoring list (santri / halaqah)
-  Future<List<dynamic>> fetchMonitoringList(int userId, String type) async {
-    try {
-      final action = type == 'santri' ? 'monitoring_santri' : 'monitoring_halaqoh';
-      final res = await _repository.getPimpinanDashboard(userId, {
-        'action': action,
-        'limit': '150',
-        ..._filters
-      });
-      if (res['success'] == true) {
-        return res['data'] ?? [];
-      }
-    } catch (e) {
-      debugPrint("Error fetching monitoring list: $e");
+  Future<List<dynamic>> fetchMonitoringList(int userId, String type, {String? search}) async {
+    final action = type == 'santri' ? 'monitoring_santri' : 'monitoring_halaqoh';
+    final params = <String, dynamic>{
+      'action': action,
+      'limit': search != null && search.isNotEmpty ? '25' : '150',
+      ..._filters,
+    };
+    if (search != null) {
+      params['search'] = search;
     }
-    return [];
+    final res = await _repository.getPimpinanDashboard(userId, params);
+    if (res['success'] == true) {
+      return res['data'] ?? [];
+    }
+    throw Exception(res['message'] ?? 'Gagal memuat daftar monitoring');
   }
 }

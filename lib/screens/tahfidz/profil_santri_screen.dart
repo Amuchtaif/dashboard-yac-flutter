@@ -148,11 +148,17 @@ class _ProfilSantriScreenState extends State<ProfilSantriScreen> {
                             ),
                             trailing: Icon(Icons.chevron_right, color: Colors.grey.shade400),
                             onTap: () {
+                              if (studentId == null) {
+                                ScaffoldMessenger.of(context).showSnackBar(
+                                  const SnackBar(content: Text('ID santri tidak valid')),
+                                );
+                                return;
+                              }
                               Navigator.push(
                                 context,
                                 MaterialPageRoute(
                                   builder: (context) => StudentDetailProfileScreen(
-                                    studentId: studentId!,
+                                    studentId: studentId,
                                     studentData: student,
                                   ),
                                 ),
@@ -189,7 +195,6 @@ class _StudentDetailProfileScreenState extends State<StudentDetailProfileScreen>
   Map<String, dynamic> _summary = {};
   List<dynamic> _history = [];
   String _teacherName = '-';
-  String _halaqahName = '-';
 
   @override
   void initState() {
@@ -211,7 +216,6 @@ class _StudentDetailProfileScreenState extends State<StudentDetailProfileScreen>
     });
 
     try {
-      final prefs = await SharedPreferences.getInstance();
       final summaryResult = await _repository.getDashboard(widget.studentId);
       final historyResult = await _repository.getEntries({
         'student_id': widget.studentId,
@@ -223,21 +227,23 @@ class _StudentDetailProfileScreenState extends State<StudentDetailProfileScreen>
           setState(() {
             _summary = summaryResult['data'] ?? {};
             _history = historyResult['data'] ?? [];
-            _teacherName = _summary['teacher_name'] ?? prefs.getString('fullName') ?? '-';
-            _halaqahName = _summary['halaqah_name'] ?? '-';
+            final rawTeacher = (_summary['teacher_name'] ?? '').toString().trim();
+            _teacherName = rawTeacher.isNotEmpty ? rawTeacher : '-';
             _isLoading = false;
           });
         } else {
           setState(() {
-            _errorMessage = 'Gagal memuat detail profil.';
+            _errorMessage = 'Gagal memuat detail profil santri. Silakan coba lagi.';
             _isLoading = false;
           });
         }
       }
     } catch (e) {
+      debugPrint('StudentDetailProfileScreen error: $e');
       if (mounted) {
         setState(() {
-          _errorMessage = 'Terjadi kesalahan: $e';
+          _errorMessage =
+              'Tidak dapat terhubung ke server. Periksa koneksi internet Anda lalu coba lagi.';
           _isLoading = false;
         });
       }
@@ -251,517 +257,648 @@ class _StudentDetailProfileScreenState extends State<StudentDetailProfileScreen>
     }).toList();
   }
 
+  String _safeInitial(String rawName) {
+    final trimmed = rawName.trim();
+    if (trimmed.isEmpty) return 'S';
+    return String.fromCharCode(trimmed.runes.first).toUpperCase();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final studentName = widget.studentData['nama_siswa'] ?? widget.studentData['full_name'] ?? widget.studentData['name'] ?? 'Santri';
-    final studentClass = widget.studentData['kelas'] ?? widget.studentData['nama_kelas'] ?? '-';
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final scaffoldBg =
+        isDark ? theme.scaffoldBackgroundColor : const Color(0xFFF6F9FC);
+    final cardBg = isDark ? theme.colorScheme.surface : Colors.white;
+    final borderColor =
+        isDark
+            ? theme.colorScheme.outlineVariant
+            : const Color(0xFFF1F5F9);
+    final primaryText =
+        isDark ? theme.colorScheme.onSurface : const Color(0xFF0F172A);
+    final secondaryText =
+        isDark ? theme.colorScheme.onSurfaceVariant : const Color(0xFF64748B);
+    final accentBlue = const Color(0xFF1F3C88);
+    final accentBlueSoft =
+        isDark
+            ? accentBlue.withValues(alpha: 0.22)
+            : const Color(0xFFEEF2FF);
+    final cardShadow =
+        isDark
+            ? const <BoxShadow>[]
+            : [
+              BoxShadow(
+                color: const Color(0xFF0F172A).withValues(alpha: 0.045),
+                blurRadius: 18,
+                offset: const Offset(0, 6),
+              ),
+            ];
 
-    final double baselineJuz = double.tryParse(_summary['baseline_juz']?.toString() ?? '0') ?? 0.0;
-    final double targetSemester = double.tryParse(_summary['target_semester']?.toString() ?? '0') ?? 0.0;
-    final int totalHafalanBaru = int.tryParse(_summary['total_hafalan_baru']?.toString() ?? '0') ?? 0;
-    final double totalHafalan = double.tryParse(_summary['total_juz']?.toString() ?? '0') ?? 0.0;
-    final double percentage = double.tryParse(_summary['progress_semester']?.toString() ?? '0') ?? 0.0;
+    final rawName =
+        (widget.studentData['nama_siswa'] ??
+                widget.studentData['full_name'] ??
+                widget.studentData['name'] ??
+                '')
+            .toString()
+            .trim();
+    final studentName = rawName.isNotEmpty ? rawName : 'Santri';
+    final rawClass =
+        (widget.studentData['kelas'] ?? widget.studentData['nama_kelas'] ?? '')
+            .toString()
+            .trim();
+    final studentClass = rawClass.isNotEmpty ? rawClass : '-';
+
+    final double baselineJuz =
+        double.tryParse(_summary['baseline_juz']?.toString() ?? '0') ?? 0.0;
+    final double targetSemester =
+        double.tryParse(_summary['target_semester']?.toString() ?? '0') ?? 0.0;
+    final int totalHafalanBaru =
+        int.tryParse(_summary['total_hafalan_baru']?.toString() ?? '0') ?? 0;
+    final double totalHafalan =
+        double.tryParse(_summary['total_juz']?.toString() ?? '0') ?? 0.0;
+    final double percentage =
+        double.tryParse(_summary['progress_semester']?.toString() ?? '0') ??
+        0.0;
+
+    final juzFormat = NumberFormat('#,##0.##', 'id_ID');
+    final intFormat = NumberFormat.decimalPattern('id_ID');
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF8FAFC),
+      backgroundColor: scaffoldBg,
       appBar: AppBar(
-        backgroundColor: Colors.white,
+        backgroundColor: scaffoldBg,
         elevation: 0,
         scrolledUnderElevation: 0,
-        leading: Container(
-          margin: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            shape: BoxShape.circle,
-            border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
-          ),
-          child: IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new, color: Color(0xFF0F766E), size: 14),
-            onPressed: () => Navigator.pop(context),
-          ),
-        ),
+        leading: BackButton(color: primaryText),
         title: Text(
           'Detail Profil Santri',
           style: GoogleFonts.poppins(
             fontSize: 16,
-            fontWeight: FontWeight.bold,
-            color: const Color(0xFF1E293B),
+            fontWeight: FontWeight.w600,
+            color: primaryText,
           ),
         ),
         centerTitle: true,
       ),
-      body: _isLoading
-          ? const Center(child: CircularProgressIndicator(color: Color(0xFF0F766E)))
-          : _errorMessage != null
+      body:
+          _isLoading
+              ? const Center(
+                child: CircularProgressIndicator(color: Color(0xFF1F3C88)),
+              )
+              : _errorMessage != null
               ? _buildErrorState()
-              : Column(
-                  children: [
-                    // Identity card
-                    Container(
-                      width: double.infinity,
-                      decoration: const BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.only(
-                          bottomLeft: Radius.circular(24),
-                          bottomRight: Radius.circular(24),
+              : NestedScrollView(
+                headerSliverBuilder: (context, innerBoxIsScrolled) {
+                  return [
+                    SliverToBoxAdapter(
+                      child: Container(
+                        width: double.infinity,
+                        margin: const EdgeInsets.fromLTRB(16, 4, 16, 6),
+                        decoration: BoxDecoration(
+                          color: cardBg,
+                          borderRadius: BorderRadius.circular(20),
+                          boxShadow: cardShadow,
                         ),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Color(0x08000000),
-                            blurRadius: 10,
-                            offset: Offset(0, 4),
-                          ),
-                        ],
-                      ),
-                      padding: const EdgeInsets.fromLTRB(20, 10, 20, 24),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Row(
-                            children: [
-                              Container(
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  border: Border.all(color: const Color(0xFF0D9488).withValues(alpha: 0.2), width: 3),
-                                  boxShadow: [
-                                    BoxShadow(
-                                      color: const Color(0xFF0D9488).withValues(alpha: 0.05),
-                                      blurRadius: 8,
-                                      spreadRadius: 2,
-                                    ),
-                                  ],
-                                ),
-                                child: CircleAvatar(
-                                  radius: 30,
-                                  backgroundColor: const Color(0xFFF0FDFA),
+                        padding: const EdgeInsets.all(18),
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 52,
+                                  height: 52,
+                                  alignment: Alignment.center,
+                                  decoration: BoxDecoration(
+                                    color: accentBlueSoft,
+                                    borderRadius: BorderRadius.circular(16),
+                                  ),
                                   child: Text(
-                                    studentName.isNotEmpty ? studentName[0].toUpperCase() : 'S',
+                                    _safeInitial(studentName),
                                     style: GoogleFonts.poppins(
-                                      color: const Color(0xFF0F766E),
-                                      fontWeight: FontWeight.bold,
-                                      fontSize: 24,
+                                      color:
+                                          isDark
+                                              ? const Color(0xFF93C5FD)
+                                              : accentBlue,
+                                      fontWeight: FontWeight.w700,
+                                      fontSize: 22,
                                     ),
                                   ),
                                 ),
-                              ),
-                              const SizedBox(width: 16),
-                              Expanded(
-                                child: Column(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Text(
-                                      studentName,
-                                      style: GoogleFonts.poppins(
-                                        fontSize: 16,
-                                        fontWeight: FontWeight.bold,
-                                        color: const Color(0xFF1E293B),
-                                      ),
-                                    ),
-                                    const SizedBox(height: 6),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2.5),
-                                      decoration: BoxDecoration(
-                                        color: const Color(0xFFECFDF5),
-                                        borderRadius: BorderRadius.circular(6),
-                                      ),
-                                      child: Text(
-                                        'Kelas: $studentClass',
+                                const SizedBox(width: 14),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        studentName,
+                                        maxLines: 3,
+                                        overflow: TextOverflow.ellipsis,
                                         style: GoogleFonts.poppins(
-                                          fontSize: 10.5,
-                                          fontWeight: FontWeight.w600,
-                                          color: const Color(0xFF065F46),
+                                          fontSize: 17,
+                                          fontWeight: FontWeight.bold,
+                                          color: primaryText,
+                                          height: 1.3,
                                         ),
                                       ),
+                                      const SizedBox(height: 4),
+                                      Text(
+                                        'Kelas $studentClass  •  Pengampu: $_teacherName',
+                                        style: GoogleFonts.poppins(
+                                          fontSize: 12,
+                                          color: secondaryText,
+                                          height: 1.4,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                              ],
+                            ),
+                            const SizedBox(height: 18),
+                            Divider(color: borderColor, height: 1),
+                            const SizedBox(height: 16),
+
+                            // Primary metric: Total Hafalan & Target Progress
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.end,
+                              mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                              children: [
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(
+                                        'Total Hafalan',
+                                        style: GoogleFonts.poppins(
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w500,
+                                          color: secondaryText,
+                                        ),
+                                      ),
+                                      const SizedBox(height: 2),
+                                      FittedBox(
+                                        fit: BoxFit.scaleDown,
+                                        alignment: Alignment.centerLeft,
+                                        child: Text(
+                                          '${juzFormat.format(totalHafalan)} Juz',
+                                          style: GoogleFonts.poppins(
+                                            fontSize: 26,
+                                            fontWeight: FontWeight.bold,
+                                            color: primaryText,
+                                            height: 1.15,
+                                            fontFeatures: const [
+                                              FontFeature.tabularFigures(),
+                                            ],
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                Column(
+                                  crossAxisAlignment: CrossAxisAlignment.end,
+                                  children: [
+                                    Text(
+                                      'Capaian Target',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 12,
+                                        color: secondaryText,
+                                      ),
+                                    ),
+                                    Text(
+                                      '${percentage.clamp(0.0, 999.9).toStringAsFixed(1)}%',
+                                      style: GoogleFonts.poppins(
+                                        fontSize: 18,
+                                        fontWeight: FontWeight.w700,
+                                        color:
+                                            isDark
+                                                ? const Color(0xFF93C5FD)
+                                                : accentBlue,
+                                        fontFeatures: const [
+                                          FontFeature.tabularFigures(),
+                                        ],
+                                      ),
                                     ),
                                   ],
                                 ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 16),
-                          const Divider(color: Color(0xFFF1F5F9), height: 1),
-                          const SizedBox(height: 14),
-                          
-                          // Halaqah & Ustadz Details
-                          Row(
-                            children: [
-                              const Icon(Icons.group_work_rounded, color: Color(0xFF0D9488), size: 16),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: RichText(
-                                  text: TextSpan(
-                                    style: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF64748B)),
-                                    children: [
-                                      const TextSpan(text: 'Halaqah: '),
-                                      TextSpan(
-                                        text: _halaqahName,
-                                        style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-                                      ),
-                                    ],
+                              ],
+                            ),
+                            const SizedBox(height: 10),
+                            Semantics(
+                              label:
+                                  'Pencapaian target ${percentage.clamp(0.0, 100.0).toStringAsFixed(1)} persen',
+                              child: ClipRRect(
+                                borderRadius: BorderRadius.circular(10),
+                                child: LinearProgressIndicator(
+                                  value: (percentage / 100.0).clamp(0.0, 1.0),
+                                  backgroundColor:
+                                      isDark
+                                          ? theme.colorScheme
+                                              .surfaceContainerHighest
+                                          : const Color(0xFFF1F5F9),
+                                  valueColor: AlwaysStoppedAnimation<Color>(
+                                    isDark
+                                        ? const Color(0xFF60A5FA)
+                                        : accentBlue,
                                   ),
+                                  minHeight: 8,
                                 ),
                               ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Row(
-                            children: [
-                              const Icon(Icons.person_outline_rounded, color: Color(0xFF0D9488), size: 16),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: RichText(
-                                  text: TextSpan(
-                                    style: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF64748B)),
-                                    children: [
-                                      const TextSpan(text: 'Pengampu: '),
-                                      TextSpan(
-                                        text: _teacherName,
-                                        style: const TextStyle(fontWeight: FontWeight.bold, color: Color(0xFF1E293B)),
-                                      ),
-                                    ],
+                            ),
+                            const SizedBox(height: 18),
+
+                            // Secondary metrics strip (flat, no nested cards)
+                            LayoutBuilder(
+                              builder: (context, constraints) {
+                                final isNarrow = constraints.maxWidth < 280;
+                                final items = [
+                                  _buildSecondaryMetric(
+                                    'Baseline',
+                                    '${juzFormat.format(baselineJuz)} Juz',
+                                    primaryText,
+                                    secondaryText,
                                   ),
-                                ),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 20),
-
-                          // Grid summary
-                          GridView.count(
-                            crossAxisCount: 2,
-                            shrinkWrap: true,
-                            physics: const NeverScrollableScrollPhysics(),
-                            crossAxisSpacing: 12,
-                            mainAxisSpacing: 12,
-                            childAspectRatio: 2.3,
-                            children: [
-                              _buildSummaryMiniCard(
-                                'Baseline Hafalan', 
-                                '$baselineJuz Juz', 
-                                Icons.playlist_add_check_rounded,
-                                const Color(0xFF6366F1),
-                                const Color(0xFFEEF2FF),
-                              ),
-                              _buildSummaryMiniCard(
-                                'Target Semester', 
-                                '$targetSemester Juz', 
-                                Icons.flag_rounded,
-                                const Color(0xFFF59E0B),
-                                const Color(0xFFFEF3C7),
-                              ),
-                              _buildSummaryMiniCard(
-                                'Hafalan Baru', 
-                                '$totalHafalanBaru Setoran', 
-                                Icons.menu_book_rounded,
-                                const Color(0xFF10B981),
-                                const Color(0xFFECFDF5),
-                              ),
-                              _buildSummaryMiniCard(
-                                'Total Hafalan', 
-                                '$totalHafalan Juz', 
-                                Icons.stars_rounded,
-                                const Color(0xFF0D9488),
-                                const Color(0xFFF0FDFA),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 20),
-
-                          // Target achievement percentage bar
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                            children: [
-                              Text(
-                                'Pencapaian Target',
-                                style: GoogleFonts.poppins(fontSize: 12, color: const Color(0xFF475569), fontWeight: FontWeight.w600),
-                              ),
-                              Text(
-                                '${percentage.toStringAsFixed(1)}%',
-                                style: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.bold, color: const Color(0xFF0D9488)),
-                              ),
-                            ],
-                          ),
-                          const SizedBox(height: 8),
-                          Container(
-                            height: 10,
-                            decoration: BoxDecoration(
-                              color: const Color(0xFFF1F5F9),
-                              borderRadius: BorderRadius.circular(10),
+                                  _buildSecondaryMetric(
+                                    'Target Semester',
+                                    '${juzFormat.format(targetSemester)} Juz',
+                                    primaryText,
+                                    secondaryText,
+                                  ),
+                                  _buildSecondaryMetric(
+                                    'Hafalan Baru',
+                                    '${intFormat.format(totalHafalanBaru)} Setoran',
+                                    primaryText,
+                                    secondaryText,
+                                  ),
+                                ];
+                                if (isNarrow) {
+                                  return Wrap(
+                                    spacing: 20,
+                                    runSpacing: 12,
+                                    children: items,
+                                  );
+                                }
+                                return Row(
+                                  children: [
+                                    Expanded(child: items[0]),
+                                    Container(
+                                      width: 1,
+                                      height: 28,
+                                      margin: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                      color: borderColor,
+                                    ),
+                                    Expanded(child: items[1]),
+                                    Container(
+                                      width: 1,
+                                      height: 28,
+                                      margin: const EdgeInsets.symmetric(
+                                        horizontal: 10,
+                                      ),
+                                      color: borderColor,
+                                    ),
+                                    Expanded(child: items[2]),
+                                  ],
+                                );
+                              },
                             ),
-                            child: ClipRRect(
-                              borderRadius: BorderRadius.circular(10),
-                              child: LinearProgressIndicator(
-                                value: (percentage / 100.0).clamp(0.0, 1.0),
-                                backgroundColor: Colors.transparent,
-                                valueColor: const AlwaysStoppedAnimation<Color>(Color(0xFF0D9488)),
-                                minHeight: 10,
-                              ),
-                            ),
-                          )
-                        ],
-                      ),
-                    ),
-                    const SizedBox(height: 12),
-
-                    // Tab headers
-                    Container(
-                      margin: const EdgeInsets.symmetric(horizontal: 16),
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(16),
-                        border: Border.all(color: const Color(0xFFE2E8F0)),
-                      ),
-                      padding: const EdgeInsets.all(4),
-                      child: TabBar(
-                        controller: _tabController,
-                        labelColor: Colors.white,
-                        unselectedLabelColor: const Color(0xFF64748B),
-                        indicatorSize: TabBarIndicatorSize.tab,
-                        dividerColor: Colors.transparent,
-                        indicator: BoxDecoration(
-                          color: const Color(0xFF0D9488),
-                          borderRadius: BorderRadius.circular(12),
+                          ],
                         ),
-                        labelStyle: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.bold),
-                        unselectedLabelStyle: GoogleFonts.poppins(fontSize: 12, fontWeight: FontWeight.w500),
-                        tabs: const [
-                          Tab(text: 'Setoran'),
-                          Tab(text: 'Murojaah'),
-                          Tab(text: 'Tasmi\''),
-                          Tab(text: 'Ujian'),
-                        ],
                       ),
                     ),
-                    const SizedBox(height: 8),
-
-                    // Tab views
-                    Expanded(
-                      child: TabBarView(
-                        controller: _tabController,
-                        children: [
-                          _buildHistoryTab('HAFALAN_BARU'),
-                          _buildHistoryTab('MUROJAAH'),
-                          _buildHistoryTab('TASMI'),
-                          _buildHistoryTab('UJIAN'),
-                        ],
+                    SliverPersistentHeader(
+                      pinned: true,
+                      delegate: _StickyTabBarDelegate(
+                        backgroundColor: scaffoldBg,
+                        cardBg: cardBg,
+                        isDark: isDark,
+                        textScale: MediaQuery.textScalerOf(
+                          context,
+                        ).scale(1.0).clamp(1.0, 1.8),
+                        tabBar: TabBar(
+                          controller: _tabController,
+                          isScrollable: false,
+                          labelPadding: EdgeInsets.zero,
+                          labelColor: Colors.white,
+                          unselectedLabelColor: secondaryText,
+                          indicatorSize: TabBarIndicatorSize.tab,
+                          dividerColor: Colors.transparent,
+                          indicator: BoxDecoration(
+                            color: accentBlue,
+                            borderRadius: BorderRadius.circular(12),
+                          ),
+                          labelStyle: GoogleFonts.poppins(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w600,
+                          ),
+                          unselectedLabelStyle: GoogleFonts.poppins(
+                            fontSize: 12,
+                            fontWeight: FontWeight.w500,
+                          ),
+                          tabs: const [
+                            Tab(text: 'Setoran'),
+                            Tab(text: 'Murojaah'),
+                            Tab(text: 'Tasmi\''),
+                            Tab(text: 'Ujian'),
+                          ],
+                        ),
                       ),
                     ),
+                  ];
+                },
+                body: TabBarView(
+                  controller: _tabController,
+                  children: [
+                    _buildHistoryTab('HAFALAN_BARU', 'Setoran'),
+                    _buildHistoryTab('MUROJAAH', 'Murojaah'),
+                    _buildHistoryTab('TASMI', 'Tasmi\''),
+                    _buildHistoryTab('UJIAN', 'Ujian'),
                   ],
                 ),
+              ),
     );
   }
 
-  Widget _buildSummaryMiniCard(
-    String label, 
-    String val, 
-    IconData icon, 
-    Color accentColor, 
-    Color bgColor,
+  Widget _buildSecondaryMetric(
+    String label,
+    String val,
+    Color primaryText,
+    Color secondaryText,
   ) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE2E8F0)),
-        boxShadow: [
-          BoxShadow(
-            color: accentColor.withValues(alpha: 0.03),
-            blurRadius: 10,
-            offset: const Offset(0, 4),
-          )
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: bgColor,
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(
-              icon,
-              color: accentColor,
-              size: 20,
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text(
+          label,
+          style: GoogleFonts.poppins(
+            fontSize: 12,
+            color: secondaryText,
+            fontWeight: FontWeight.w500,
+          ),
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+        ),
+        const SizedBox(height: 2),
+        FittedBox(
+          fit: BoxFit.scaleDown,
+          alignment: Alignment.centerLeft,
+          child: Text(
+            val,
+            style: GoogleFonts.poppins(
+              fontSize: 14,
+              fontWeight: FontWeight.w700,
+              color: primaryText,
+              fontFeatures: const [FontFeature.tabularFigures()],
             ),
           ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                Text(
-                  label,
-                  style: GoogleFonts.poppins(
-                    fontSize: 9.5,
-                    color: const Color(0xFF64748B),
-                    fontWeight: FontWeight.w500,
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-                const SizedBox(height: 1),
-                Text(
-                  val,
-                  style: GoogleFonts.poppins(
-                    fontSize: 13,
-                    fontWeight: FontWeight.bold,
-                    color: const Color(0xFF1E293B),
-                  ),
-                  maxLines: 1,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-        ],
-      ),
+        ),
+      ],
     );
   }
 
-  Widget _buildHistoryTab(String type) {
+  Widget _buildHistoryTab(String type, String tabLabel) {
+    final theme = Theme.of(context);
+    final isDark = theme.brightness == Brightness.dark;
+    final cardBg = isDark ? theme.colorScheme.surface : Colors.white;
+    final borderColor =
+        isDark ? theme.colorScheme.outlineVariant : const Color(0xFFF1F5F9);
+    final primaryText =
+        isDark ? theme.colorScheme.onSurface : const Color(0xFF0F172A);
+    final secondaryText =
+        isDark ? theme.colorScheme.onSurfaceVariant : const Color(0xFF64748B);
+    final softShadow =
+        isDark
+            ? const <BoxShadow>[]
+            : [
+              BoxShadow(
+                color: const Color(0xFF0F172A).withValues(alpha: 0.035),
+                blurRadius: 12,
+                offset: const Offset(0, 4),
+              ),
+            ];
+
     final list = _getFilteredHistory(type);
     if (list.isEmpty) {
-      return Center(
-        child: Padding(
-          padding: const EdgeInsets.all(32.0),
-          child: Column(
-            mainAxisAlignment: MainAxisAlignment.center,
-            children: [
-              Icon(Icons.history_toggle_off_rounded, size: 48, color: Colors.grey.shade400),
-              const SizedBox(height: 12),
-              Text(
-                'Belum ada riwayat',
-                style: GoogleFonts.poppins(color: Colors.grey.shade500, fontSize: 13),
-              ),
-            ],
-          ),
+      return RefreshIndicator(
+        onRefresh: _loadProfileData,
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            return ListView(
+              physics: const AlwaysScrollableScrollPhysics(),
+              children: [
+                SizedBox(
+                  height: constraints.maxHeight > 180 ? constraints.maxHeight : 180,
+                  child: Center(
+                    child: Padding(
+                      padding: const EdgeInsets.all(32.0),
+                      child: Column(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(
+                            Icons.history_toggle_off_rounded,
+                            size: 48,
+                            color: Colors.grey.shade400,
+                          ),
+                          const SizedBox(height: 12),
+                          Text(
+                            'Belum ada riwayat $tabLabel',
+                            textAlign: TextAlign.center,
+                            style: GoogleFonts.poppins(
+                              color: secondaryText,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ],
+            );
+          },
         ),
       );
     }
 
-    return ListView.builder(
-      padding: const EdgeInsets.all(16),
-      itemCount: list.length,
-      itemBuilder: (context, index) {
-        final item = list[index];
-        final date = item['date'] != null
-            ? DateFormat('dd MMM yyyy').format(DateTime.parse(item['date']))
-            : '-';
-        final surahStart = item['surah_awal'] ?? item['surah_start'] ?? '';
-        final surahEnd = item['surah_akhir'] ?? item['surah_end'] ?? '';
-        final ayatStart = item['ayat_awal'] ?? item['start_ayah'] ?? item['ayat_start'] ?? '';
-        final ayatEnd = item['ayat_akhir'] ?? item['end_ayah'] ?? item['ayat_end'] ?? '';
-        final score = item['status'] ?? item['quality'] ?? item['nilai'] ?? item['score']?.toString() ?? '-';
-        final notes = item['notes'] ?? item['catatan'] ?? '';
+    return RefreshIndicator(
+      onRefresh: _loadProfileData,
+      child: ListView.builder(
+        padding: const EdgeInsets.all(16),
+        itemCount: list.length,
+        itemBuilder: (context, index) {
+          final item = list[index];
+          final parsedDate =
+              item['date'] != null
+                  ? DateTime.tryParse(item['date'].toString())
+                  : null;
+          final date =
+              parsedDate != null
+                  ? DateFormat('dd MMM yyyy').format(parsedDate)
+                  : '-';
+          final surahStart =
+              (item['surah_awal'] ?? item['surah_start'] ?? '').toString().trim();
+          final surahEnd =
+              (item['surah_akhir'] ?? item['surah_end'] ?? '').toString().trim();
+          final ayatStart =
+              (item['ayat_awal'] ??
+                      item['start_ayah'] ??
+                      item['ayat_start'] ??
+                      '')
+                  .toString()
+                  .trim();
+          final ayatEnd =
+              (item['ayat_akhir'] ?? item['end_ayah'] ?? item['ayat_end'] ?? '')
+                  .toString()
+                  .trim();
+          final score =
+              (item['status'] ??
+                      item['quality'] ??
+                      item['nilai'] ??
+                      item['score']?.toString() ??
+                      '-')
+                  .toString()
+                  .trim();
+          final notes = (item['notes'] ?? item['catatan'] ?? '').toString().trim();
+          final lineCount =
+              int.tryParse(
+                (item['total_baris'] ?? item['jumlah_baris'] ?? '0').toString(),
+              ) ??
+              0;
 
-        // Status colors mapping
-        Color statusColor = const Color(0xFF94A3B8); // Default gray
-        Color statusBg = const Color(0xFFF1F5F9);
-        String statusLabel = score;
+          final metaParts = <String>[date];
+          if (lineCount > 0) metaParts.add('$lineCount baris');
+          if (notes.isNotEmpty) metaParts.add('Ada catatan');
+          final subtitleText = metaParts.join('  •  ');
 
-        if (score.toLowerCase() == 'lancar' || score.toLowerCase() == 'ziyadah') {
-          statusColor = const Color(0xFF10B981); // Green
-          statusBg = const Color(0xFFECFDF5);
-          statusLabel = 'Lancar';
-        } else if (score.toLowerCase() == 'kurang' || score.toLowerCase() == 'kurang lancar') {
-          statusColor = const Color(0xFFF59E0B); // Amber
-          statusBg = const Color(0xFFFEF3C7);
-          statusLabel = 'Kurang';
-        } else if (score.toLowerCase() == 'tidak' || score.toLowerCase() == 'ulang' || score.toLowerCase() == 'tidak lancar') {
-          statusColor = const Color(0xFFEF4444); // Red
-          statusBg = const Color(0xFFFEF2F2);
-          statusLabel = 'Ulang';
-        }
+          final String titleText;
+          if (surahStart.isEmpty && surahEnd.isEmpty) {
+            titleText = tabLabel;
+          } else if (surahStart == surahEnd || surahEnd.isEmpty) {
+            titleText =
+                (ayatStart.isNotEmpty || ayatEnd.isNotEmpty)
+                    ? '$surahStart: ${ayatStart.isEmpty ? '-' : ayatStart} - ${ayatEnd.isEmpty ? '-' : ayatEnd}'
+                    : surahStart;
+          } else {
+            titleText =
+                '$surahStart (${ayatStart.isEmpty ? '-' : ayatStart}) s/d $surahEnd (${ayatEnd.isEmpty ? '-' : ayatEnd})';
+          }
 
-        return Container(
-          margin: const EdgeInsets.only(bottom: 12),
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(16),
-            boxShadow: [
-              BoxShadow(
-                color: Colors.black.withValues(alpha: 0.015),
-                blurRadius: 10,
-                offset: const Offset(0, 4),
-              )
-            ],
-            border: Border(
-              left: BorderSide(color: statusColor, width: 4),
+          Color statusColor = const Color(0xFF94A3B8);
+          Color statusBg = const Color(0xFFF1F5F9);
+          String statusLabel = score.isNotEmpty ? score : '-';
+
+          if (score.toLowerCase() == 'lancar' ||
+              score.toLowerCase() == 'ziyadah') {
+            statusColor = const Color(0xFF10B981);
+            statusBg = const Color(0xFFECFDF5);
+            statusLabel = 'Lancar';
+          } else if (score.toLowerCase() == 'kurang' ||
+              score.toLowerCase() == 'kurang lancar') {
+            statusColor = const Color(0xFFF59E0B);
+            statusBg = const Color(0xFFFEF3C7);
+            statusLabel = 'Kurang';
+          } else if (score.toLowerCase() == 'tidak' ||
+              score.toLowerCase() == 'ulang' ||
+              score.toLowerCase() == 'tidak lancar') {
+            statusColor = const Color(0xFFEF4444);
+            statusBg = const Color(0xFFFEF2F2);
+            statusLabel = 'Ulang';
+          }
+
+          return Container(
+            margin: const EdgeInsets.only(bottom: 12),
+            decoration: BoxDecoration(
+              color: cardBg,
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: softShadow,
             ),
-          ),
-          child: Theme(
-            data: Theme.of(context).copyWith(dividerColor: Colors.transparent),
-            child: ExpansionTile(
-              tilePadding: const EdgeInsets.symmetric(horizontal: 16, vertical: 4),
-              leading: Container(
-                padding: const EdgeInsets.all(8),
-                decoration: BoxDecoration(
-                  color: const Color(0xFFF8FAFC),
-                  borderRadius: BorderRadius.circular(10),
+            child: Theme(
+              data: theme.copyWith(dividerColor: Colors.transparent),
+              child: ExpansionTile(
+                tilePadding: const EdgeInsets.symmetric(
+                  horizontal: 16,
+                  vertical: 4,
                 ),
-                child: const Icon(Icons.chrome_reader_mode_rounded, color: Color(0xFF0F766E), size: 20),
-              ),
-              title: Text(
-                surahStart == surahEnd 
-                    ? '$surahStart: $ayatStart - $ayatEnd' 
-                    : '$surahStart ($ayatStart) s/d $surahEnd ($ayatEnd)',
-                style: GoogleFonts.poppins(
-                  fontSize: 13, 
-                  color: const Color(0xFF1E293B), 
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              subtitle: Padding(
-                padding: const EdgeInsets.only(top: 2.0),
-                child: Text(
-                  'Tanggal: $date',
-                  style: GoogleFonts.poppins(fontSize: 11, color: const Color(0xFF64748B), fontWeight: FontWeight.w500),
-                ),
-              ),
-              trailing: Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
-                decoration: BoxDecoration(
-                  color: statusBg,
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  statusLabel,
+                title: Text(
+                  titleText,
                   style: GoogleFonts.poppins(
-                    fontSize: 10, 
-                    color: statusColor, 
+                    fontSize: 13.5,
+                    color: primaryText,
                     fontWeight: FontWeight.bold,
                   ),
                 ),
-              ),
-              childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
-              children: [
-                const Divider(color: Color(0xFFF1F5F9), height: 1),
-                const SizedBox(height: 12),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    const Icon(Icons.notes_rounded, size: 14, color: Color(0xFF94A3B8)),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        notes.isNotEmpty ? notes : 'Tidak ada catatan tambahan.',
-                        style: GoogleFonts.poppins(
-                          fontSize: 12,
-                          color: notes.isNotEmpty ? const Color(0xFF475569) : const Color(0xFF94A3B8),
-                          fontStyle: notes.isNotEmpty ? FontStyle.normal : FontStyle.italic,
-                        ),
+                subtitle: Padding(
+                  padding: const EdgeInsets.only(top: 3.0),
+                  child: Text(
+                    subtitleText,
+                    style: GoogleFonts.poppins(
+                      fontSize: 12,
+                      color: secondaryText,
+                      fontWeight: FontWeight.w500,
+                      fontFeatures: const [FontFeature.tabularFigures()],
+                    ),
+                  ),
+                ),
+                trailing: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 110),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 4,
+                    ),
+                    decoration: BoxDecoration(
+                      color:
+                          isDark
+                              ? statusColor.withValues(alpha: 0.18)
+                              : statusBg,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      statusLabel,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.poppins(
+                        fontSize: 12,
+                        color: statusColor,
+                        fontWeight: FontWeight.bold,
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ],
+                childrenPadding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                children: [
+                  Divider(color: borderColor, height: 1),
+                  const SizedBox(height: 12),
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Text(
+                      notes.isNotEmpty
+                          ? notes
+                          : 'Tidak ada catatan tambahan.',
+                      style: GoogleFonts.poppins(
+                        fontSize: 12,
+                        color:
+                            notes.isNotEmpty
+                                ? secondaryText
+                                : const Color(0xFF94A3B8),
+                        fontStyle:
+                            notes.isNotEmpty
+                                ? FontStyle.normal
+                                : FontStyle.italic,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
-          ),
-        );
+          );
       },
+    ),
     );
   }
 
@@ -785,10 +922,11 @@ class _StudentDetailProfileScreenState extends State<StudentDetailProfileScreen>
               icon: const Icon(Icons.refresh_rounded),
               label: const Text('Coba Lagi'),
               style: ElevatedButton.styleFrom(
-                backgroundColor: const Color(0xFF0D9488),
+                backgroundColor: const Color(0xFF1F3C88),
                 foregroundColor: Colors.white,
+                elevation: 0,
                 shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                 ),
                 padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
               ),
@@ -797,5 +935,70 @@ class _StudentDetailProfileScreenState extends State<StudentDetailProfileScreen>
         ),
       ),
     );
+  }
+}
+
+class _StickyTabBarDelegate extends SliverPersistentHeaderDelegate {
+  final Color backgroundColor;
+  final Color cardBg;
+  final bool isDark;
+  final double textScale;
+  final TabBar tabBar;
+
+  const _StickyTabBarDelegate({
+    required this.backgroundColor,
+    required this.cardBg,
+    required this.isDark,
+    required this.textScale,
+    required this.tabBar,
+  });
+
+  double get _height => 62.0 * textScale;
+
+  @override
+  double get minExtent => _height;
+
+  @override
+  double get maxExtent => _height;
+
+  @override
+  Widget build(
+    BuildContext context,
+    double shrinkOffset,
+    bool overlapsContent,
+  ) {
+    return Container(
+      color: backgroundColor,
+      padding: const EdgeInsets.fromLTRB(16, 8, 16, 6),
+      alignment: Alignment.center,
+      child: Container(
+        height: 46 * textScale,
+        decoration: BoxDecoration(
+          color: cardBg,
+          borderRadius: BorderRadius.circular(14),
+          boxShadow:
+              isDark
+                  ? const []
+                  : [
+                    BoxShadow(
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.035),
+                      blurRadius: 12,
+                      offset: const Offset(0, 4),
+                    ),
+                  ],
+        ),
+        padding: const EdgeInsets.all(4),
+        child: tabBar,
+      ),
+    );
+  }
+
+  @override
+  bool shouldRebuild(covariant _StickyTabBarDelegate oldDelegate) {
+    return oldDelegate.backgroundColor != backgroundColor ||
+        oldDelegate.cardBg != cardBg ||
+        oldDelegate.isDark != isDark ||
+        oldDelegate.textScale != textScale ||
+        oldDelegate.tabBar != tabBar;
   }
 }

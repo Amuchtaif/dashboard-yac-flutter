@@ -126,6 +126,15 @@ class NotificationService {
   }
 
   // 4. Fetch API
+  Future<void> fetchNow() async {
+    if (_lastFetchTime != null &&
+        DateTime.now().difference(_lastFetchTime!) <
+            const Duration(seconds: 5)) {
+      return;
+    }
+    await _fetchNotifications(force: true);
+  }
+
   Future<void> _fetchNotifications({bool force = false}) async {
     // Throttling: prevent fetching too often
     if (!force &&
@@ -180,7 +189,12 @@ class NotificationService {
 
       debugPrint('NotificationService: Request URL: $url');
 
-      final response = await http.get(Uri.parse(url));
+      final response = await http
+          .get(
+            Uri.parse(url),
+            headers: const {'Cache-Control': 'no-cache'},
+          )
+          .timeout(const Duration(seconds: 12));
 
       debugPrint('NotificationService: Response Code: ${response.statusCode}');
       debugPrint('NotificationService: Response Body: ${response.body}');

@@ -104,6 +104,7 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
       }
 
       final surahs = await _quranService.getAllSurahs();
+      if (!mounted) return;
       setState(() {
         _studentsList = provider.myStudents;
         _filteredStudents = _studentsList;
@@ -130,7 +131,9 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
     } catch (e) {
       debugPrint("Error loading data: $e");
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -143,8 +146,12 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            return Container(
-              height: MediaQuery.of(context).size.height * 0.7,
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              child: Container(
+                height: MediaQuery.of(context).size.height * 0.7,
               decoration: const BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.only(
@@ -275,6 +282,7 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
                   ),
                 ],
               ),
+              ),
             );
           },
         );
@@ -291,8 +299,12 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
       builder: (context) {
         return StatefulBuilder(
           builder: (context, setModalState) {
-            return Container(
-              height: MediaQuery.of(context).size.height * 0.7,
+            return Padding(
+              padding: EdgeInsets.only(
+                bottom: MediaQuery.viewInsetsOf(context).bottom,
+              ),
+              child: Container(
+                height: MediaQuery.of(context).size.height * 0.7,
               decoration: const BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.only(
@@ -400,6 +412,7 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
                   ),
                 ],
               ),
+              ),
             );
           },
         );
@@ -431,6 +444,23 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
       return;
     }
 
+    final int? ayatStart = int.tryParse(_ayatStartController.text.trim());
+    final int? ayatEnd = int.tryParse(_ayatEndController.text.trim());
+    final int? totalBaris = int.tryParse(_totalBarisController.text.trim());
+
+    if (ayatStart == null || ayatStart <= 0) {
+      _showError('Ayat mulai harus berupa angka lebih dari 0');
+      return;
+    }
+    if (ayatEnd == null || ayatEnd <= 0) {
+      _showError('Ayat selesai harus berupa angka lebih dari 0');
+      return;
+    }
+    if (totalBaris == null || totalBaris <= 0) {
+      _showError('Total baris harus berupa angka lebih dari 0');
+      return;
+    }
+
     setState(() => _isSubmitting = true);
 
     final int? teacherId = provider.teacherId;
@@ -457,14 +487,14 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
       "start_surah_id": startSurahId,
       "surah_start": _selectedSurahStart,
       "surah_id": startSurahId,
-      "start_ayah": int.tryParse(_ayatStartController.text) ?? 1,
-      "ayat_start": int.tryParse(_ayatStartController.text) ?? 1,
-      "line_count": int.tryParse(_totalBarisController.text) ?? 0,
-      "total_baris": int.tryParse(_totalBarisController.text) ?? 0,
+      "start_ayah": ayatStart,
+      "ayat_start": ayatStart,
+      "line_count": totalBaris,
+      "total_baris": totalBaris,
       "end_surah_id": endSurahId ?? startSurahId,
       "surah_end": _selectedSurahEnd,
-      "end_ayah": int.tryParse(_ayatEndController.text) ?? 1,
-      "ayat_end": int.tryParse(_ayatEndController.text) ?? 1,
+      "end_ayah": ayatEnd,
+      "ayat_end": ayatEnd,
       "status": _quality.value,
       "entry_type": "HAFALAN_BARU",
       "jenis_setoran": "HAFALAN_BARU",
@@ -473,6 +503,7 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
     };
 
     final result = await _service.submitMemorization(data);
+    if (!mounted) return;
     setState(() => _isSubmitting = false);
 
     if (result['success'] == true) {
@@ -494,6 +525,7 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
   }
 
   void _showError(String msg) {
+    if (!mounted) return;
     ScaffoldMessenger.of(
       context,
     ).showSnackBar(SnackBar(content: Text(msg), backgroundColor: Colors.red));
@@ -837,13 +869,18 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
               ),
             ],
           ),
-          child: IconButton(
-            icon: const Icon(
-              Icons.arrow_back_ios_new,
-              size: 18,
-              color: Colors.blueAccent,
+          child: Semantics(
+            button: true,
+            label: 'Kembali',
+            child: IconButton(
+              icon: const Icon(
+                Icons.arrow_back_ios_new,
+                size: 18,
+                color: Colors.blueAccent,
+              ),
+              tooltip: 'Kembali',
+              onPressed: () => Navigator.pop(context),
             ),
-            onPressed: () => Navigator.pop(context),
           ),
         ),
         Expanded(
@@ -904,7 +941,7 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
 
   Widget _buildNumberInput(TextEditingController controller) {
     return Container(
-      height: 54,
+      constraints: const BoxConstraints(minHeight: 54),
       decoration: BoxDecoration(
         color: const Color(0xFFF8FAFC),
         borderRadius: BorderRadius.circular(15),
@@ -928,27 +965,53 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
               ),
             ),
           ),
-          Padding(
-            padding: const EdgeInsets.only(right: 8.0),
-            child: Column(
-              mainAxisAlignment: MainAxisAlignment.center,
-              children: [
-                GestureDetector(
-                  onTap: () {
+          Column(
+            mainAxisSize: MainAxisSize.min,
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Semantics(
+                button: true,
+                label: 'Tambah',
+                child: IconButton(
+                  tooltip: 'Tambah',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  padding: EdgeInsets.zero,
+                  onPressed: () {
                     int val = int.tryParse(controller.text) ?? 0;
                     controller.text = (val + 1).toString();
                   },
-                  child: const Icon(Icons.arrow_drop_up_rounded, size: 20, color: Color(0xFF64748B)),
+                  icon: const Icon(
+                    Icons.arrow_drop_up_rounded,
+                    size: 24,
+                    color: Color(0xFF64748B),
+                  ),
                 ),
-                GestureDetector(
-                  onTap: () {
+              ),
+              Semantics(
+                button: true,
+                label: 'Kurangi',
+                child: IconButton(
+                  tooltip: 'Kurangi',
+                  constraints: const BoxConstraints(
+                    minWidth: 48,
+                    minHeight: 48,
+                  ),
+                  padding: EdgeInsets.zero,
+                  onPressed: () {
                     int val = int.tryParse(controller.text) ?? 0;
                     if (val > 0) controller.text = (val - 1).toString();
                   },
-                  child: const Icon(Icons.arrow_drop_down_rounded, size: 20, color: Color(0xFF64748B)),
+                  icon: const Icon(
+                    Icons.arrow_drop_down_rounded,
+                    size: 24,
+                    color: Color(0xFF64748B),
+                  ),
                 ),
-              ],
-            ),
+              ),
+            ],
           ),
         ],
       ),
@@ -1003,10 +1066,14 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
         elevation: 0,
         iconTheme: const IconThemeData(color: Colors.black87),
         actions: [
-          IconButton(
-            icon: const Icon(Icons.refresh),
-            onPressed: _fetchCoordinatorData,
-            tooltip: 'Muat Ulang',
+          Semantics(
+            button: true,
+            label: 'Muat Ulang',
+            child: IconButton(
+              icon: const Icon(Icons.refresh),
+              onPressed: _fetchCoordinatorData,
+              tooltip: 'Muat Ulang',
+            ),
           ),
         ],
       ),
@@ -1044,29 +1111,39 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
                     ),
                   ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.chevron_left),
-                  onPressed: () {
-                    setState(
-                      () =>
-                          _coordSelectedDate = _coordSelectedDate.subtract(
-                            const Duration(days: 1),
-                          ),
-                    );
-                    _fetchCoordinatorData();
-                  },
+                Semantics(
+                  button: true,
+                  label: 'Hari sebelumnya',
+                  child: IconButton(
+                    icon: const Icon(Icons.chevron_left),
+                    tooltip: 'Hari sebelumnya',
+                    onPressed: () {
+                      setState(
+                        () =>
+                            _coordSelectedDate = _coordSelectedDate.subtract(
+                              const Duration(days: 1),
+                            ),
+                      );
+                      _fetchCoordinatorData();
+                    },
+                  ),
                 ),
-                IconButton(
-                  icon: const Icon(Icons.chevron_right),
-                  onPressed: () {
-                    setState(
-                      () =>
-                          _coordSelectedDate = _coordSelectedDate.add(
-                            const Duration(days: 1),
-                          ),
-                    );
-                    _fetchCoordinatorData();
-                  },
+                Semantics(
+                  button: true,
+                  label: 'Hari berikutnya',
+                  child: IconButton(
+                    icon: const Icon(Icons.chevron_right),
+                    tooltip: 'Hari berikutnya',
+                    onPressed: () {
+                      setState(
+                        () =>
+                            _coordSelectedDate = _coordSelectedDate.add(
+                              const Duration(days: 1),
+                            ),
+                      );
+                      _fetchCoordinatorData();
+                    },
+                  ),
                 ),
               ],
             ),
@@ -1182,7 +1259,9 @@ class _SetoranTahfidzScreenState extends State<SetoranTahfidzScreen> {
                   radius: 20,
                   backgroundColor: Colors.indigo.withValues(alpha: 0.1),
                   child: Text(
-                    studentName.toString().substring(0, 1).toUpperCase(),
+                    studentName.toString().trim().isNotEmpty
+                        ? studentName.toString().trim().substring(0, 1).toUpperCase()
+                        : 'S',
                     style: GoogleFonts.poppins(
                       fontWeight: FontWeight.bold,
                       color: Colors.indigo,

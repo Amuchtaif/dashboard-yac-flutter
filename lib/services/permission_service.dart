@@ -16,6 +16,7 @@ class PermissionService {
   bool _canCreateMeeting = false;
   bool _canApprovePermits = false;
   bool _canAccessTahfidzMonitoring = false;
+  bool _canAccessMealMonitoring = false;
   bool _isWaliKelas = false;
   bool _isLoaded = false;
   bool _usingFallback = false;
@@ -29,6 +30,9 @@ class PermissionService {
 
   /// Getter untuk mengecek apakah user diizinkan mengakses Dashboard Monitoring Tahfidz (Pimpinan)
   bool get canAccessTahfidzMonitoring => _canAccessTahfidzMonitoring;
+
+  /// Getter untuk mengecek apakah user diizinkan mengakses Monitoring Absensi Makan (Pimpinan)
+  bool get canAccessMealMonitoring => _canAccessMealMonitoring;
 
   /// Getter untuk list unit Tahfidz yang diizinkan untuk user
   List<String> get allowedTahfidzUnits => _allowedTahfidzUnits;
@@ -52,6 +56,7 @@ class PermissionService {
     _canCreateMeeting = prefs.getBool('can_create_meeting') ?? false;
     _canApprovePermits = prefs.getBool('can_approve_permits') ?? false;
     _canAccessTahfidzMonitoring = prefs.getBool('can_access_tahfidz_monitoring') ?? false;
+    _canAccessMealMonitoring = prefs.getBool('can_access_meal_monitoring') ?? false;
     _isWaliKelas = prefs.getBool('is_wali_kelas') ?? false;
     _activePermissions = prefs.getStringList('user_permissions') ?? [];
     _allowedTahfidzUnits = prefs.getStringList('allowed_tahfidz_units') ?? [];
@@ -91,6 +96,7 @@ class PermissionService {
           _canCreateMeeting = _parseBool(permissions['can_create_meeting']);
           _canApprovePermits = _parseBool(permissions['can_approve_permits']);
           _canAccessTahfidzMonitoring = _parseBool(permissions['can_access_tahfidz_monitoring']);
+          _canAccessMealMonitoring = _parseBool(permissions['can_access_meal_monitoring']);
           _isWaliKelas = _parseBool(permissions['is_wali_kelas']);
 
           if (responseData['allowed_tahfidz_units'] != null) {
@@ -201,9 +207,8 @@ class PermissionService {
       _activePermissions.add('can_access_tahfidz');
     }
 
-    // 6. Pendidikan Menu - Ketat berdasarkan divisi atau guru
+    // 6. Pendidikan Menu - Ketat berdasarkan divisi atau jabatan guru/akademik
     if (divisionName.toLowerCase().contains('pendidikan') ||
-        positionLevel == 4 ||
         positionName.toLowerCase().contains('guru') ||
         positionName.toLowerCase().contains('akademik')) {
       _activePermissions.add('can_access_education');
@@ -227,6 +232,7 @@ class PermissionService {
     await prefs.setBool('can_create_meeting', _canCreateMeeting);
     await prefs.setBool('can_approve_permits', _canApprovePermits);
     await prefs.setBool('can_access_tahfidz_monitoring', _canAccessTahfidzMonitoring);
+    await prefs.setBool('can_access_meal_monitoring', _canAccessMealMonitoring);
     await prefs.setBool('is_wali_kelas', _isWaliKelas);
     await prefs.setStringList('user_permissions', _activePermissions);
     await prefs.setStringList('allowed_tahfidz_units', _allowedTahfidzUnits);
@@ -246,13 +252,20 @@ class PermissionService {
     _canCreateMeeting = false;
     _canApprovePermits = false;
     _canAccessTahfidzMonitoring = false;
+    _canAccessMealMonitoring = false;
+    _isWaliKelas = false;
+    _usingFallback = false;
     _allowedTahfidzUnits = [];
+    _activePermissions.clear();
     _isLoaded = false;
 
     final prefs = await SharedPreferences.getInstance();
     await prefs.remove('can_create_meeting');
     await prefs.remove('can_approve_permits');
     await prefs.remove('can_access_tahfidz_monitoring');
+    await prefs.remove('can_access_meal_monitoring');
+    await prefs.remove('is_wali_kelas');
+    await prefs.remove('using_fallback');
     await prefs.remove('allowed_tahfidz_units');
     await prefs.remove('user_permissions');
     debugPrint("🗑️ Permissions cleared");
@@ -277,6 +290,15 @@ class PermissionService {
     if (_activePermissions.contains(permissionName)) {
       debugPrint("🔐 ✅ '$permissionName' FOUND in activePermissions");
       return true;
+    }
+
+    // Alias checking for Meal Monitoring
+    if (permissionName == 'can_access_meal_monitoring' || permissionName == 'access_meal_monitoring') {
+      if (_canAccessMealMonitoring ||
+          _activePermissions.contains('can_access_meal_monitoring') ||
+          _activePermissions.contains('access_meal_monitoring')) {
+        return true;
+      }
     }
 
     // Alias checking for Tahfidz Monitoring
@@ -319,6 +341,9 @@ class PermissionService {
       case 'can_access_tahfidz_monitoring':
       case 'access_tahfidz_monitoring':
         return _canAccessTahfidzMonitoring;
+      case 'can_access_meal_monitoring':
+      case 'access_meal_monitoring':
+        return _canAccessMealMonitoring;
       case 'is_wali_kelas':
       case 'wali_kelas':
         return _isWaliKelas;

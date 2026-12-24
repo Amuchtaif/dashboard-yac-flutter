@@ -17,6 +17,7 @@ class RiwayatSetoranScreen extends StatefulWidget {
 class _RiwayatSetoranScreenState extends State<RiwayatSetoranScreen> {
   final TahfidzService _service = TahfidzService();
   bool _isLoading = true;
+  String? _errorMessage;
   List<dynamic> _history = [];
   DateTime _selectedDate = DateTime.now();
 
@@ -27,7 +28,10 @@ class _RiwayatSetoranScreenState extends State<RiwayatSetoranScreen> {
   }
 
   Future<void> _fetchHistory() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
     try {
       final provider = Provider.of<TahfidzProvider>(context, listen: false);
       int? teacherId = provider.teacherId;
@@ -50,7 +54,11 @@ class _RiwayatSetoranScreenState extends State<RiwayatSetoranScreen> {
         setState(() => _history = data);
       }
     } catch (e) {
-      debugPrint("Error fetching memorization history: $e");
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Gagal memuat riwayat setoran: $e';
+        });
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
@@ -100,6 +108,7 @@ class _RiwayatSetoranScreenState extends State<RiwayatSetoranScreen> {
           size: 20,
           color: Colors.blueAccent,
         ),
+        tooltip: 'Kembali',
         onPressed: () => Navigator.pop(context),
       ),
       title: Text(
@@ -162,12 +171,12 @@ class _RiwayatSetoranScreenState extends State<RiwayatSetoranScreen> {
           ),
           Row(
             children: [
-              _buildDateNavBtn(Icons.chevron_left, () {
+              _buildDateNavBtn(Icons.chevron_left, 'Hari sebelumnya', () {
                 setState(() => _selectedDate = _selectedDate.subtract(const Duration(days: 1)));
                 _fetchHistory();
               }),
               const SizedBox(width: 8),
-              _buildDateNavBtn(Icons.chevron_right, () {
+              _buildDateNavBtn(Icons.chevron_right, 'Hari berikutnya', () {
                 setState(() => _selectedDate = _selectedDate.add(const Duration(days: 1)));
                 _fetchHistory();
               }),
@@ -178,16 +187,22 @@ class _RiwayatSetoranScreenState extends State<RiwayatSetoranScreen> {
     );
   }
 
-  Widget _buildDateNavBtn(IconData icon, VoidCallback onTap) {
-    return InkWell(
-      onTap: onTap,
-      child: Container(
-        padding: const EdgeInsets.all(6),
-        decoration: BoxDecoration(
-          border: Border.all(color: const Color(0xFFE2E8F0)),
-          borderRadius: BorderRadius.circular(8),
+  Widget _buildDateNavBtn(IconData icon, String label, VoidCallback onTap) {
+    return Semantics(
+      button: true,
+      label: label,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            border: Border.all(color: const Color(0xFFE2E8F0)),
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Icon(icon, size: 20, color: const Color(0xFF64748B)),
         ),
-        child: Icon(icon, size: 20, color: const Color(0xFF64748B)),
       ),
     );
   }
@@ -198,12 +213,12 @@ class _RiwayatSetoranScreenState extends State<RiwayatSetoranScreen> {
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 20, 20, 10),
-      child: Row(
+      child: Wrap(
+        spacing: 12,
+        runSpacing: 10,
         children: [
           _buildStatDot('Total', _history.length.toString(), Colors.blueAccent),
-          const SizedBox(width: 12),
           _buildStatDot('Lancar', lancar.toString(), const Color(0xFF10B981)),
-          const SizedBox(width: 12),
           _buildStatDot('Ulang', ulang.toString(), const Color(0xFFEF4444)),
         ],
       ),
@@ -219,6 +234,7 @@ class _RiwayatSetoranScreenState extends State<RiwayatSetoranScreen> {
         border: Border.all(color: const Color(0xFFE2E8F0)),
       ),
       child: Row(
+        mainAxisSize: MainAxisSize.min,
         children: [
           Container(
             width: 8,
@@ -242,6 +258,44 @@ class _RiwayatSetoranScreenState extends State<RiwayatSetoranScreen> {
   Widget _buildHistoryList() {
     if (_isLoading) {
       return const SliverFillRemaining(child: Center(child: CircularProgressIndicator()));
+    }
+    if (_errorMessage != null) {
+      return SliverFillRemaining(
+        child: Center(
+          child: Padding(
+            padding: const EdgeInsets.all(24),
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Icon(Icons.cloud_off_rounded, size: 48, color: Color(0xFF94A3B8)),
+                const SizedBox(height: 12),
+                Text(
+                  _errorMessage!,
+                  style: GoogleFonts.poppins(
+                    color: const Color(0xFF64748B),
+                    fontSize: 14,
+                  ),
+                  textAlign: TextAlign.center,
+                ),
+                const SizedBox(height: 16),
+                ElevatedButton.icon(
+                  onPressed: _fetchHistory,
+                  icon: const Icon(Icons.refresh_rounded),
+                  label: const Text('Coba Lagi'),
+                  style: ElevatedButton.styleFrom(
+                    backgroundColor: Colors.blueAccent,
+                    foregroundColor: Colors.white,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
     }
     if (_history.isEmpty) {
       return SliverFillRemaining(
@@ -344,7 +398,9 @@ class _RiwayatSetoranScreenState extends State<RiwayatSetoranScreen> {
                   radius: 24,
                   backgroundColor: Colors.blueAccent.withValues(alpha: 0.1),
                   child: Text(
-                    studentName.toString().substring(0, 1).toUpperCase(),
+                    studentName.toString().trim().isNotEmpty
+                        ? studentName.toString().trim().substring(0, 1).toUpperCase()
+                        : 'S',
                     style: GoogleFonts.poppins(
                       fontWeight: FontWeight.bold,
                       fontSize: 16,

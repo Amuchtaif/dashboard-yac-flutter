@@ -81,6 +81,7 @@ class _DetailSetoranScreenState extends State<DetailSetoranScreen> {
     );
 
     if (confirm != true) return;
+    if (!mounted) return;
 
     setState(() => _isDeleting = true);
     final result = await _repository.deleteEntry(widget.entryId);
@@ -439,12 +440,14 @@ class _DetailSetoranScreenState extends State<DetailSetoranScreen> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      'Jumlah Baris',
-                      style: GoogleFonts.poppins(
-                        fontSize: 11,
-                        color: const Color(0xFF64748B),
-                        fontWeight: FontWeight.w500,
+                    Expanded(
+                      child: Text(
+                        'Jumlah Baris',
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          color: const Color(0xFF64748B),
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
                   ],
@@ -498,12 +501,14 @@ class _DetailSetoranScreenState extends State<DetailSetoranScreen> {
                       ),
                     ),
                     const SizedBox(width: 8),
-                    Text(
-                      'Kelancaran',
-                      style: GoogleFonts.poppins(
-                        fontSize: 11,
-                        color: const Color(0xFF64748B),
-                        fontWeight: FontWeight.w500,
+                    Expanded(
+                      child: Text(
+                        'Kelancaran',
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          color: const Color(0xFF64748B),
+                          fontWeight: FontWeight.w500,
+                        ),
                       ),
                     ),
                   ],
@@ -527,10 +532,12 @@ class _DetailSetoranScreenState extends State<DetailSetoranScreen> {
 
   Widget _buildGeneralCard(String tanggal, String catatan) {
     String formattedDate = tanggal;
-    try {
-      final parsedDate = DateFormat('yyyy-MM-dd').parse(tanggal);
+    final parsedDate = DateTime.tryParse(tanggal);
+    if (parsedDate != null) {
       formattedDate = DateFormat('EEEE, dd MMMM yyyy', 'id_ID').format(parsedDate);
-    } catch (_) {}
+    } else if (tanggal.isNotEmpty && tanggal != '-') {
+      debugPrint('DetailSetoranScreen: Unexpected date format "$tanggal"');
+    }
 
     return Container(
       width: double.infinity,
@@ -660,15 +667,22 @@ class _DetailSetoranScreenState extends State<DetailSetoranScreen> {
         backgroundColor: Colors.white,
         elevation: 0,
         scrolledUnderElevation: 0,
-        leading: Container(
-          margin: const EdgeInsets.all(8),
-          decoration: BoxDecoration(
-            color: const Color(0xFFF1F5F9),
-            borderRadius: BorderRadius.circular(12),
-          ),
-          child: IconButton(
-            icon: const Icon(Icons.arrow_back_ios_new, color: Color(0xFF1E293B), size: 16),
-            onPressed: () => Navigator.pop(context),
+        leading: Semantics(
+          button: true,
+          label: 'Kembali',
+          child: Container(
+            margin: const EdgeInsets.all(4),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF1F5F9),
+              borderRadius: BorderRadius.circular(12),
+            ),
+            child: IconButton(
+              tooltip: 'Kembali',
+              constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+              padding: EdgeInsets.zero,
+              icon: const Icon(Icons.arrow_back_ios_new, color: Color(0xFF1E293B), size: 16),
+              onPressed: () => Navigator.pop(context),
+            ),
           ),
         ),
         title: Text(
@@ -683,39 +697,53 @@ class _DetailSetoranScreenState extends State<DetailSetoranScreen> {
         actions: _isLoading || _errorMessage != null
             ? null
             : [
-                Container(
-                  margin: const EdgeInsets.only(right: 8, top: 8, bottom: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFE2F0FD),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: IconButton(
-                    icon: const Icon(Icons.edit_rounded, color: Color(0xFF3B82F6), size: 20),
-                    onPressed: () {
-                      Navigator.push(
-                        context,
-                        MaterialPageRoute(
-                          builder: (context) => FormSetoranScreen(entry: _entry),
-                        ),
-                      ).then((value) {
-                        if (value == true) {
-                          _fetchDetail();
-                        }
-                      });
-                    },
+                Semantics(
+                  button: true,
+                  label: 'Edit setoran',
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 8, top: 4, bottom: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFE2F0FD),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: IconButton(
+                      tooltip: 'Edit setoran',
+                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                      padding: EdgeInsets.zero,
+                      icon: const Icon(Icons.edit_rounded, color: Color(0xFF3B82F6), size: 20),
+                      onPressed: () {
+                        Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                            builder: (context) => FormSetoranScreen(entry: _entry),
+                          ),
+                        ).then((value) {
+                          if (value == true) {
+                            _fetchDetail();
+                          }
+                        });
+                      },
+                    ),
                   ),
                 ),
-                Container(
-                  margin: const EdgeInsets.only(right: 16, top: 8, bottom: 8),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFFDE8E8),
-                    borderRadius: BorderRadius.circular(12),
-                  ),
-                  child: IconButton(
-                    icon: _isDeleting
-                        ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                        : const Icon(Icons.delete_rounded, color: Color(0xFFEF4444), size: 20),
-                    onPressed: _isDeleting ? null : _deleteEntry,
+                Semantics(
+                  button: true,
+                  label: 'Hapus setoran',
+                  child: Container(
+                    margin: const EdgeInsets.only(right: 12, top: 4, bottom: 4),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFFDE8E8),
+                      borderRadius: BorderRadius.circular(12),
+                    ),
+                    child: IconButton(
+                      tooltip: 'Hapus setoran',
+                      constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                      padding: EdgeInsets.zero,
+                      icon: _isDeleting
+                          ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
+                          : const Icon(Icons.delete_rounded, color: Color(0xFFEF4444), size: 20),
+                      onPressed: _isDeleting ? null : _deleteEntry,
+                    ),
                   ),
                 ),
               ],

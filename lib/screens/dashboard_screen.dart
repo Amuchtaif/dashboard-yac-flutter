@@ -5,6 +5,7 @@ import 'dart:math' as math;
 import 'dart:convert';
 import 'dart:async';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:http/http.dart' as http;
@@ -52,6 +53,7 @@ import 'kesantrian/pelanggaran_screen.dart';
 import 'kesantrian/kepulangan_screen.dart';
 import 'kesantrian/izin_santri_screen.dart';
 import 'absensi_makan_pendidikan_screen.dart';
+import 'meal_monitoring_pimpinan_screen.dart';
 import 'student_activity/student_activity_list_screen.dart';
 import 'class_list_screen.dart';
 import '../services/attendance_service.dart';
@@ -74,6 +76,7 @@ import 'exam_scanner/exam_package_list_screen.dart';
 import 'news_detail_screen.dart';
 import 'self_attendance_recap_screen.dart';
 import 'work_report_screen.dart';
+import 'feedback/suggestion_feedback_screen.dart';
 import 'homeroom/student_attendance_screen.dart';
 import 'homeroom/journal_recap_screen.dart';
 import 'homeroom/grade_recap_screen.dart';
@@ -87,7 +90,8 @@ class DashboardScreen extends StatefulWidget {
   State<DashboardScreen> createState() => _DashboardScreenState();
 }
 
-class _DashboardScreenState extends State<DashboardScreen> {
+class _DashboardScreenState extends State<DashboardScreen>
+    with WidgetsBindingObserver {
   // Fungsi untuk ambil token & kirim ke PHP
   Future<void> _updateMyToken() async {
     if (kIsWeb) return;
@@ -134,6 +138,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
         );
 
         debugPrint("Update Token Status: ${response.body}");
+
+        _tokenRefreshSubscription ??= messaging.onTokenRefresh.listen((
+          newToken,
+        ) async {
+          try {
+            await http.post(
+              url,
+              headers: {'Content-Type': 'application/json'},
+              body: jsonEncode({
+                "user_id": userId.toString(),
+                "fcm_token": newToken,
+                "app_version": appVersion,
+                "build_number": buildNumber,
+              }),
+            );
+          } catch (e) {
+            debugPrint("Error sync refreshed token: $e");
+          }
+        });
       }
     } catch (e) {
       debugPrint("Error update token: $e");
@@ -170,6 +193,7 @@ class _DashboardScreenState extends State<DashboardScreen> {
   StreamSubscription<RemoteMessage>? _fcmSubscription;
   StreamSubscription<String?>? _notificationSubscription;
   StreamSubscription<List<dynamic>>? _notificationsListSubscription;
+  StreamSubscription<String>? _tokenRefreshSubscription;
   final Set<String> _shownPopupNotificationIds = {};
   bool _isPopupOpen = false;
 
@@ -180,15 +204,26 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _fcmSubscription?.cancel();
     _notificationSubscription?.cancel();
     _notificationsListSubscription?.cancel();
+    _tokenRefreshSubscription?.cancel();
     super.dispose();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    if (state == AppLifecycleState.resumed && !kIsWeb && mounted) {
+      NotificationService().fetchNow();
+    }
   }
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _loadUserData();
     _updateMyToken();
 
@@ -343,10 +378,25 @@ class _DashboardScreenState extends State<DashboardScreen> {
         return NotificationPopupDialog(
           notifications: notifs,
           onNotificationTap: (notif) {
-            handleNotificationNavigation(context, notif);
+            handleNotificationNavigation(
+              context,
+              notif,
+              onSwitchTab: (tabIndex) {
+                if (mounted) {
+                  setState(() => _currentIndex = tabIndex);
+                }
+              },
+            );
           },
           onViewAll: () {
-            showAppNotificationSheet(context);
+            showAppNotificationSheet(
+              context,
+              onSwitchTab: (tabIndex) {
+                if (mounted) {
+                  setState(() => _currentIndex = tabIndex);
+                }
+              },
+            );
           },
           onDismiss: () {},
         );
@@ -374,75 +424,17 @@ class _DashboardScreenState extends State<DashboardScreen> {
   }
 
   void _handleNavigationData(Map<String, dynamic> data) {
-    debugPrint("ðŸš€ Handling Navigation Data: $data");
-
-    // Check screen type
-    String? screen = data['screen'];
-    String? title = data['title'] ?? '';
-    String? body = data['body'] ?? '';
-
+    debugPrint("🚀 Handling Navigation Data: $data");
     if (!mounted) return;
-
-    // Case 1: Approval Santri (Manager/Mudir)
-    if (screen == 'izin_santri') {
-      final String? id = data['id']?.toString();
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => IzinSantriScreen(initialPermitId: id),
-        ),
-      );
-    }
-    // Case 2: Permit Approval - Atasan menerima notif izin baru karyawan
-    else if (screen == 'permit_approval' || screen == 'approval') {
-      Navigator.push(
-        context,
-        MaterialPageRoute(
-          builder: (context) => const MainPermitScreen(initialIndex: 1),
-        ),
-      );
-    }
-    // Case 3: Permit Status Update - Karyawan menerima notif status izin
-    else if (screen == 'permit' ||
-        screen == 'history' ||
-        (title != null && title.toLowerCase().contains('status izin')) ||
-        (body != null && body.toLowerCase().contains('status'))) {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => const MainPermitScreen()),
-      );
-    }
-    // Case 4: Meeting Invitation - Peserta menerima notif undangan rapat
-    else if (screen == 'meeting') {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => const MeetingListScreen()),
-      );
-    }
-    // Case 5: Assignment - tugas baru atau update tugas
-    else if (screen == 'assignment') {
-      final String? taskId = data['task_id']?.toString();
-      if (taskId != null) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(
-            builder: (context) => TaskDetailScreen(taskId: int.parse(taskId)),
-          ),
-        );
-      } else {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (context) => const AssignmentScreen()),
-        );
-      }
-    }
-    // Case 6: Assignment List
-    else if (screen == 'assignment_list') {
-      Navigator.push(
-        context,
-        MaterialPageRoute(builder: (context) => const AssignmentScreen()),
-      );
-    }
+    handleNotificationNavigation(
+      context,
+      data,
+      onSwitchTab: (tabIndex) {
+        if (mounted) {
+          setState(() => _currentIndex = tabIndex);
+        }
+      },
+    );
   }
 
   Future<void> _fetchCurrentLocation() async {
@@ -1105,102 +1097,122 @@ class _DashboardScreenState extends State<DashboardScreen> {
     ];
 
     // menu bottom bar
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F5F5),
-      extendBody: true, // Allow body to go behind bottom bar
-      body: AnimatedSwitcher(
-        duration: const Duration(milliseconds: 400),
-        switchInCurve: Curves.fastOutSlowIn,
-        switchOutCurve: Curves.fastOutSlowIn,
-        transitionBuilder: (Widget child, Animation<double> animation) {
-          // Modern Scale + Fade Transition
-          return FadeTransition(
-            opacity: animation,
-            child: ScaleTransition(
-              scale: Tween<double>(begin: 0.92, end: 1.0).animate(
-                CurvedAnimation(parent: animation, curve: Curves.fastOutSlowIn),
-              ),
-              child: child,
-            ),
-          );
-        },
-        layoutBuilder: (currentChild, previousChildren) {
-          // Ensures correct stacking order during transition
-          return Stack(
-            alignment: Alignment.center,
-            children: <Widget>[
-              ...previousChildren,
-              if (currentChild != null) currentChild,
-            ],
-          );
-        },
-        child: KeyedSubtree(
-          key: ValueKey<int>(_currentIndex),
-          child: pages[_currentIndex],
-        ),
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: const SystemUiOverlayStyle(
+        statusBarColor: Colors.transparent,
+        statusBarIconBrightness: Brightness.dark,
+        statusBarBrightness: Brightness.light,
+        systemNavigationBarColor: Colors.transparent,
+        systemNavigationBarIconBrightness: Brightness.dark,
       ),
-      bottomNavigationBar: Padding(
-        padding: const EdgeInsets.only(left: 17, right: 17, bottom: 20),
-        child: LiquidGlassBox(
-          borderRadius: 30,
-          padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
-          child: SizedBox(
-            height: 54,
-            child: Stack(
-              children: [
-                // Sliding liquid capsule indicator with ease animation
-                Positioned.fill(
-                  child: AnimatedAlign(
-                    duration: const Duration(milliseconds: 340),
-                    curve: Curves.easeInOutCubic,
-                    alignment: Alignment(-1.0 + (_currentIndex * 2.0 / 3.0), 0.0),
-                    child: FractionallySizedBox(
-                      widthFactor: 0.25,
-                      heightFactor: 1.0,
-                      child: Container(
-                        margin: const EdgeInsets.symmetric(horizontal: 2),
-                        decoration: BoxDecoration(
-                          borderRadius: BorderRadius.circular(24),
-                          color: Colors.white.withValues(alpha: 0.50),
-                          boxShadow: [
-                            BoxShadow(
-                              color: const Color(
-                                0xFF2B83F6,
-                              ).withValues(alpha: 0.14),
-                              blurRadius: 12,
-                              offset: const Offset(0, 3),
-                            ),
-                          ],
+      child: Scaffold(
+        backgroundColor: const Color(0xFFF5F5F5),
+        extendBody: true, // Allow body to go behind bottom bar
+        body: AnimatedSwitcher(
+          duration: const Duration(milliseconds: 400),
+          switchInCurve: Curves.fastOutSlowIn,
+          switchOutCurve: Curves.fastOutSlowIn,
+          transitionBuilder: (Widget child, Animation<double> animation) {
+            // Modern Scale + Fade Transition
+            return FadeTransition(
+              opacity: animation,
+              child: ScaleTransition(
+                scale: Tween<double>(begin: 0.92, end: 1.0).animate(
+                  CurvedAnimation(
+                    parent: animation,
+                    curve: Curves.fastOutSlowIn,
+                  ),
+                ),
+                child: child,
+              ),
+            );
+          },
+          layoutBuilder: (currentChild, previousChildren) {
+            // Ensures correct stacking order during transition
+            return Stack(
+              alignment: Alignment.center,
+              children: <Widget>[
+                ...previousChildren,
+                if (currentChild != null) currentChild,
+              ],
+            );
+          },
+          child: KeyedSubtree(
+            key: ValueKey<int>(_currentIndex),
+            child: pages[_currentIndex],
+          ),
+        ),
+        bottomNavigationBar: Padding(
+          padding: EdgeInsets.fromLTRB(
+            17,
+            0,
+            17,
+            math.max(20.0, MediaQuery.paddingOf(context).bottom + 10.0),
+          ),
+          child: LiquidGlassBox(
+            borderRadius: 30,
+            padding: const EdgeInsets.symmetric(vertical: 6, horizontal: 6),
+            child: SizedBox(
+              height: 54,
+              child: Stack(
+                children: [
+                  // Sliding liquid capsule indicator with ease animation
+                  Positioned.fill(
+                    child: AnimatedAlign(
+                      duration: const Duration(milliseconds: 340),
+                      curve: Curves.easeInOutCubic,
+                      alignment: Alignment(
+                        -1.0 + (_currentIndex * 2.0 / 3.0),
+                        0.0,
+                      ),
+                      child: FractionallySizedBox(
+                        widthFactor: 0.25,
+                        heightFactor: 1.0,
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(horizontal: 2),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(24),
+                            color: Colors.white.withValues(alpha: 0.50),
+                            boxShadow: [
+                              BoxShadow(
+                                color: const Color(
+                                  0xFF2B83F6,
+                                ).withValues(alpha: 0.14),
+                                blurRadius: 12,
+                                offset: const Offset(0, 3),
+                              ),
+                            ],
+                          ),
                         ),
                       ),
                     ),
                   ),
-                ),
-                Row(
-                  children: [
-                    Expanded(
-                      child: _buildNavItem(Icons.home_rounded, "Beranda", 0),
-                    ),
-                    Expanded(
-                      child: _buildNavItem(
-                        Icons.menu_book_rounded,
-                        "Berita",
-                        1,
+                  Row(
+                    children: [
+                      Expanded(
+                        child: _buildNavItem(Icons.home_rounded, "Beranda", 0),
                       ),
-                    ),
-                    Expanded(
-                      child: _buildNavItem(
-                        Icons.access_time_filled_rounded,
-                        "Kinerja",
-                        2,
+                      Expanded(
+                        child: _buildNavItem(
+                          Icons.menu_book_rounded,
+                          "Berita",
+                          1,
+                        ),
                       ),
-                    ),
-                    Expanded(
-                      child: _buildNavItem(Icons.person_rounded, "Profil", 3),
-                    ),
-                  ],
-                ),
-              ],
+                      Expanded(
+                        child: _buildNavItem(
+                          Icons.access_time_filled_rounded,
+                          "Kinerja",
+                          2,
+                        ),
+                      ),
+                      Expanded(
+                        child: _buildNavItem(Icons.person_rounded, "Profil", 3),
+                      ),
+                    ],
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -1262,24 +1274,47 @@ class _DashboardScreenState extends State<DashboardScreen> {
 
 void handleNotificationNavigation(
   BuildContext context,
-  Map<String, dynamic> n,
-) {
+  Map<String, dynamic> n, {
+  ValueChanged<int>? onSwitchTab,
+}) {
   // Dismiss this notification from server & badge
   final notifKey = n['id']?.toString() ?? '';
   if (notifKey.isNotEmpty) {
     NotificationService().dismissNotification(notifKey);
   }
 
-  final String type = n['type'] ?? '';
-  final String? screen = n['screen'];
+  final String type = (n['type'] ?? '').toString().trim().toLowerCase();
+  final String screen = (n['screen'] ?? '').toString().trim().toLowerCase();
+  final String title = (n['title'] ?? '').toString().toLowerCase();
+  final String body = (n['body'] ?? '').toString().toLowerCase();
 
-  if (type == 'assignment') {
-    final taskId = n['task_id']?.toString() ?? n['reference_id']?.toString();
-    if (taskId != null) {
+  // 1. Tanggapan Usulan / Lapor Kendala
+  if (screen == 'feedback_detail' ||
+      screen == 'feedback' ||
+      type == 'feedback') {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder:
+            (context) => const SuggestionFeedbackScreen(initialTabIndex: 1),
+      ),
+    );
+    return;
+  }
+
+  // 2. Penugasan / Assignment
+  if (screen == 'assignment' ||
+      screen == 'assignment_list' ||
+      type == 'assignment') {
+    final rawTaskId = n['task_id']?.toString() ?? n['reference_id']?.toString();
+    final parsedTaskId = rawTaskId != null ? int.tryParse(rawTaskId) : null;
+    if (screen != 'assignment_list' &&
+        parsedTaskId != null &&
+        parsedTaskId > 0) {
       Navigator.push(
         context,
         MaterialPageRoute(
-          builder: (context) => TaskDetailScreen(taskId: int.parse(taskId)),
+          builder: (context) => TaskDetailScreen(taskId: parsedTaskId),
         ),
       );
     } else {
@@ -1288,14 +1323,11 @@ void handleNotificationNavigation(
         MaterialPageRoute(builder: (context) => const AssignmentScreen()),
       );
     }
-  } else if (screen == 'approval' || screen == 'permit_approval') {
-    Navigator.push(
-      context,
-      MaterialPageRoute(
-        builder: (context) => const MainPermitScreen(initialIndex: 1),
-      ),
-    );
-  } else if (screen == 'izin_santri') {
+    return;
+  }
+
+  // 3. Izin Santri
+  if (screen == 'izin_santri') {
     final String? id = n['id']?.toString() ?? n['permit_id']?.toString();
     Navigator.push(
       context,
@@ -1303,14 +1335,113 @@ void handleNotificationNavigation(
         builder: (context) => IzinSantriScreen(initialPermitId: id),
       ),
     );
-  } else if (screen == 'meeting' ||
+    return;
+  }
+
+  // 4. Approval Izin Pegawai (Atasan)
+  if (screen == 'approval' ||
+      screen == 'permit_approval' ||
+      type == 'incoming') {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder: (context) => const MainPermitScreen(initialIndex: 1),
+      ),
+    );
+    return;
+  }
+
+  // 5. Status Izin Pegawai (Pemohon)
+  if (screen == 'permit' ||
+      screen == 'history' ||
+      type == 'update' ||
+      title.contains('status izin')) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const MainPermitScreen()),
+    );
+    return;
+  }
+
+  // 6. Rapat / Undangan Rapat
+  if (screen == 'meeting' ||
       type == 'meeting' ||
       type == 'meeting_invitation') {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => const MeetingListScreen()),
     );
-  } else {
+    return;
+  }
+
+  // 7. Jadwal Mengajar & Jurnal
+  if (screen == 'teaching_schedule' || type == 'teaching_reminder') {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const TeachingScheduleScreen()),
+    );
+    return;
+  }
+
+  // 8. Presensi & Setoran Tahfidz
+  if (screen == 'tahfidz') {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const AbsensiTahfidzScreen()),
+    );
+    return;
+  }
+
+  // 9. Tukar Shift
+  if (screen == 'shift_exchange') {
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (context) => const ShiftSwapScreen()),
+    );
+    return;
+  }
+
+  // 10. Tab Berita / Pengumuman
+  if (screen == 'news' || screen == 'announcement') {
+    if (onSwitchTab != null) {
+      onSwitchTab(1);
+    } else {
+      Navigator.push(
+        context,
+        MaterialPageRoute(builder: (context) => const NewsScreen()),
+      );
+    }
+    return;
+  }
+
+  // 11. Layar Presensi Pegawai (kartu presensi ada di Beranda tab 0)
+  if (screen == 'attendance') {
+    if (onSwitchTab != null) {
+      onSwitchTab(0);
+    } else {
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (context) => const SelfAttendanceRecapScreen(),
+        ),
+      );
+    }
+    return;
+  }
+
+  // 12. Beranda (Umum) / Broadcast tanpa layar khusus
+  if (screen == 'general' ||
+      type == 'broadcast' ||
+      type == 'announcement' ||
+      type == 'general') {
+    if (onSwitchTab != null) {
+      onSwitchTab(0);
+    }
+    return;
+  }
+
+  // Fallback terakhir bila judul/isi jelas menyinggung izin
+  if (body.contains('izin')) {
     Navigator.push(
       context,
       MaterialPageRoute(builder: (context) => const MainPermitScreen()),
@@ -1318,7 +1449,10 @@ void handleNotificationNavigation(
   }
 }
 
-void showAppNotificationSheet(BuildContext context) {
+void showAppNotificationSheet(
+  BuildContext context, {
+  ValueChanged<int>? onSwitchTab,
+}) {
   final future = NotificationService().getNotifications();
 
   showModalBottomSheet(
@@ -1461,6 +1595,16 @@ void showAppNotificationSheet(BuildContext context) {
                           iconBg = const Color(0xFFE0F2FE);
                           iconColor = const Color(0xFF0284C7);
                           icon = Icons.school_rounded;
+                        } else if (type == 'feedback') {
+                          iconBg = const Color(0xFFCCFBF1);
+                          iconColor = const Color(0xFF0D9488);
+                          icon = Icons.feedback_rounded;
+                        } else if (type == 'broadcast' ||
+                            type == 'announcement' ||
+                            type == 'general') {
+                          iconBg = const Color(0xFFFEF3C7);
+                          iconColor = const Color(0xFFD97706);
+                          icon = Icons.campaign_rounded;
                         }
 
                         String timeStr = date;
@@ -1477,6 +1621,7 @@ void showAppNotificationSheet(BuildContext context) {
                             handleNotificationNavigation(
                               context,
                               Map<String, dynamic>.from(n),
+                              onSwitchTab: onSwitchTab,
                             );
                           },
                           child: Container(
@@ -1761,15 +1906,21 @@ class HomeTab extends StatelessWidget {
                 overflow: TextOverflow.ellipsis,
               ),
               // Show subtitle: unitName for staff, positionName for managers
-              if (unitName.isNotEmpty || positionName.isNotEmpty)
+              if (unitName.trim().isNotEmpty ||
+                  positionName.trim().isNotEmpty ||
+                  deptName.trim().isNotEmpty)
                 Text(
-                  unitName.isNotEmpty
-                      ? "$unitName - $deptName"
-                      : "$positionName - $deptName",
+                  [
+                    unitName.trim().isNotEmpty
+                        ? unitName.trim()
+                        : positionName.trim(),
+                    deptName.trim(),
+                  ].where((s) => s.isNotEmpty).join(' · '),
                   style: GoogleFonts.poppins(
-                    fontSize: 10,
+                    fontSize: 11,
                     color: Colors.grey[500],
                   ),
+                  maxLines: 1,
                   overflow: TextOverflow.ellipsis,
                 ),
             ],
@@ -1779,9 +1930,6 @@ class HomeTab extends StatelessWidget {
           stream: NotificationService().unreadCountStream,
           initialData: 0,
           builder: (context, snapshot) {
-            if (snapshot.hasData) {
-              debugPrint('Dashboard: Badge Stream received: ${snapshot.data}');
-            }
             final count = snapshot.data ?? 0;
             return Stack(
               alignment: Alignment.topRight,
@@ -1830,16 +1978,19 @@ class HomeTab extends StatelessWidget {
   }
 
   Widget _buildLocationCard() {
+    final bool hasGps = currentPosition != null;
+    final Color gpsColor = hasGps ? Colors.green : const Color(0xFFD97706);
+
     return Container(
       width: double.infinity,
       decoration: BoxDecoration(
         color: Colors.white,
-        borderRadius: BorderRadius.circular(24),
+        borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 20,
-            offset: const Offset(0, 10),
+            color: const Color(0xFF0F172A).withValues(alpha: 0.045),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -1854,12 +2005,12 @@ class HomeTab extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(10),
                 decoration: BoxDecoration(
-                  color: Colors.blue.withValues(alpha: 0.1),
+                  color: const Color(0xFF1F3C88).withValues(alpha: 0.1),
                   shape: BoxShape.circle,
                 ),
                 child: const Icon(
                   Icons.location_on_rounded,
-                  color: Colors.blue,
+                  color: Color(0xFF1F3C88),
                   size: 22,
                 ),
               ),
@@ -1900,35 +2051,44 @@ class HomeTab extends StatelessWidget {
               Container(
                 padding: const EdgeInsets.all(6),
                 decoration: BoxDecoration(
-                  color: Colors.green.withValues(alpha: 0.1),
+                  color: gpsColor.withValues(alpha: 0.12),
                   shape: BoxShape.circle,
                 ),
-                child: const Icon(
-                  Icons.gps_fixed_rounded,
-                  color: Colors.green,
+                child: Icon(
+                  hasGps
+                      ? Icons.gps_fixed_rounded
+                      : Icons.gps_not_fixed_rounded,
+                  color: gpsColor,
                   size: 16,
                 ),
               ),
               const SizedBox(width: 10),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    "GPS Akurat",
-                    style: GoogleFonts.poppins(
-                      fontSize: 13,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.green.shade700,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      hasGps ? "GPS Akurat" : "Mencari sinyal GPS...",
+                      style: GoogleFonts.poppins(
+                        fontSize: 13,
+                        fontWeight: FontWeight.w600,
+                        color:
+                            hasGps
+                                ? Colors.green.shade700
+                                : const Color(0xFFB45309),
+                      ),
                     ),
-                  ),
-                  Text(
-                    "Lokasi diperbarui saat ini",
-                    style: GoogleFonts.poppins(
-                      fontSize: 11,
-                      color: Colors.grey.shade500,
+                    Text(
+                      hasGps
+                          ? "Lokasi diperbarui saat ini"
+                          : "Pastikan layanan lokasi aktif",
+                      style: GoogleFonts.poppins(
+                        fontSize: 11,
+                        color: Colors.grey.shade500,
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -1945,7 +2105,7 @@ class HomeTab extends StatelessWidget {
     Color statusColor = Colors.grey;
     String displayTime = "--:--";
     String btnText = "Absen Masuk";
-    Color btnColor = Colors.blueAccent;
+    Color btnColor = const Color(0xFF1F3C88);
     IconData btnIcon = Icons.login;
 
     if (attendanceStatus == "SUDAH_MASUK") {
@@ -1957,9 +2117,9 @@ class HomeTab extends StatelessWidget {
       btnIcon = Icons.logout;
     } else if (attendanceStatus == "SELESAI") {
       statusLabel = "Selesai";
-      statusColor = Colors.blue;
+      statusColor = const Color(0xFF1F3C88);
       displayTime = _formatTime(timeOut);
-      btnText = "Sampai Jumpa";
+      btnText = "Absensi Selesai";
       btnColor = Colors.grey;
       btnIcon = Icons.check_circle;
     }
@@ -1971,11 +2131,9 @@ class HomeTab extends StatelessWidget {
         borderRadius: BorderRadius.circular(20),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(
-              alpha: 0.05,
-            ), // Perbaikan: withOpacity lebih kompatibel
-            blurRadius: 10,
-            offset: const Offset(0, 4),
+            color: const Color(0xFF0F172A).withValues(alpha: 0.045),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
           ),
         ],
       ),
@@ -1983,59 +2141,73 @@ class HomeTab extends StatelessWidget {
         children: [
           Row(
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Status Absensi',
-                    style: GoogleFonts.poppins(
-                      fontSize: 12,
-                      color: Colors.grey[600],
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Status Absensi',
+                      style: GoogleFonts.poppins(
+                        fontSize: 12,
+                        color: Colors.grey[600],
+                      ),
                     ),
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      Container(
-                        width: 12,
-                        height: 12,
-                        decoration: BoxDecoration(
-                          color: statusColor,
-                          shape: BoxShape.circle,
+                    const SizedBox(height: 4),
+                    Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Container(
+                          width: 10,
+                          height: 10,
+                          decoration: BoxDecoration(
+                            color: statusColor,
+                            shape: BoxShape.circle,
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        statusLabel,
-                        style: GoogleFonts.poppins(
-                          fontSize: 16,
-                          fontWeight: FontWeight.bold,
+                        const SizedBox(width: 8),
+                        Flexible(
+                          child: Text(
+                            statusLabel,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: GoogleFonts.poppins(
+                              fontSize: 15,
+                              fontWeight: FontWeight.w700,
+                            ),
+                          ),
                         ),
-                      ),
-                    ],
-                  ),
-                ],
+                      ],
+                    ),
+                  ],
+                ),
               ),
-              Column(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  Text(
-                    dateStr,
-                    style: GoogleFonts.poppins(
-                      fontSize: 12,
-                      color: Colors.grey[600],
+              const SizedBox(width: 8),
+              Flexible(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    Text(
+                      dateStr,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.poppins(
+                        fontSize: 11.5,
+                        color: Colors.grey[600],
+                      ),
                     ),
-                  ),
-                  Text(
-                    displayTime,
-                    style: GoogleFonts.poppins(
-                      fontSize: 16,
-                      fontWeight: FontWeight.bold,
-                      color: Colors.blueAccent,
+                    Text(
+                      displayTime,
+                      style: GoogleFonts.poppins(
+                        fontSize: 16,
+                        fontWeight: FontWeight.w700,
+                        color: const Color(0xFF1F3C88),
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
                     ),
-                  ),
-                ],
+                  ],
+                ),
               ),
             ],
           ),
@@ -2072,11 +2244,11 @@ class HomeTab extends StatelessWidget {
                       Row(
                         children: [
                           Text(
-                            "Jam Kerja Hari ini",
+                            "Jam Kerja Hari Ini",
                             style: GoogleFonts.poppins(
-                              fontSize: 10,
+                              fontSize: 11,
                               fontWeight: FontWeight.w600,
-                              color: const Color(0xFF90A4AE),
+                              color: const Color(0xFF64748B),
                             ),
                           ),
                           if (isSwapped) ...[
@@ -2084,18 +2256,18 @@ class HomeTab extends StatelessWidget {
                             Container(
                               padding: const EdgeInsets.symmetric(
                                 horizontal: 6,
-                                vertical: 1,
+                                vertical: 2,
                               ),
                               decoration: BoxDecoration(
-                                color: Colors.blue[100],
-                                borderRadius: BorderRadius.circular(4),
+                                color: const Color(0xFFEEF2FF),
+                                borderRadius: BorderRadius.circular(6),
                               ),
                               child: Text(
                                 "Tukar Shift",
                                 style: GoogleFonts.poppins(
-                                  fontSize: 8,
-                                  fontWeight: FontWeight.bold,
-                                  color: Colors.blue[800],
+                                  fontSize: 11,
+                                  fontWeight: FontWeight.w600,
+                                  color: const Color(0xFF1F3C88),
                                 ),
                               ),
                             ),
@@ -2221,87 +2393,99 @@ class HomeTab extends StatelessWidget {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(20),
+        boxShadow: [
+          BoxShadow(
+            color: const Color(0xFF0F172A).withValues(alpha: 0.045),
+            blurRadius: 16,
+            offset: const Offset(0, 6),
+          ),
+        ],
       ),
       child: Column(
-        children:
-            recentActivities.map((activity) {
-              String type = activity['type'] ?? "Activity";
-              String time = _formatTime(activity['time'] ?? "-");
-              String date = _formatDateIndo(activity['date'] ?? "-");
-              String status = activity['status'] ?? "Hadir";
-              bool isMasuk = type.toLowerCase().contains("masuk");
+        children: List.generate(recentActivities.length, (index) {
+          final activity = recentActivities[index];
+          final bool isLast = index == recentActivities.length - 1;
+          String type = activity['type'] ?? "Aktivitas";
+          String time = _formatTime(activity['time'] ?? "-");
+          String date = _formatDateIndo(activity['date'] ?? "-");
+          String status = activity['status'] ?? "Hadir";
+          bool isMasuk = type.toLowerCase().contains("masuk");
 
-              return Padding(
-                padding: const EdgeInsets.only(bottom: 16.0),
-                child: Row(
+          return Padding(
+            padding: EdgeInsets.only(bottom: isLast ? 0 : 14.0),
+            child: Row(
+              children: [
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color:
+                        isMasuk ? const Color(0xFFEEF2FF) : Colors.orange[50],
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(
+                    isMasuk ? Icons.login : Icons.logout,
+                    color: isMasuk ? const Color(0xFF1F3C88) : Colors.orange,
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        type,
+                        style: GoogleFonts.poppins(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      Text(
+                        date,
+                        style: GoogleFonts.poppins(
+                          fontSize: 12,
+                          color: Colors.grey[500],
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+                Column(
+                  crossAxisAlignment: CrossAxisAlignment.end,
                   children: [
+                    Text(
+                      time,
+                      style: GoogleFonts.poppins(
+                        fontWeight: FontWeight.w700,
+                        fontFeatures: const [FontFeature.tabularFigures()],
+                      ),
+                    ),
                     Container(
-                      padding: const EdgeInsets.all(10),
+                      margin: const EdgeInsets.only(top: 4),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 8,
+                        vertical: 2,
+                      ),
                       decoration: BoxDecoration(
-                        color: isMasuk ? Colors.blue[50] : Colors.orange[50],
-                        borderRadius: BorderRadius.circular(12),
+                        color: Colors.grey[100],
+                        borderRadius: BorderRadius.circular(6),
                       ),
-                      child: Icon(
-                        isMasuk ? Icons.login : Icons.logout,
-                        color: isMasuk ? Colors.blue : Colors.orange,
-                        size: 24,
-                      ),
-                    ),
-                    const SizedBox(width: 16),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(
-                            type,
-                            style: GoogleFonts.poppins(
-                              fontSize: 16,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          Text(
-                            date,
-                            style: GoogleFonts.poppins(
-                              fontSize: 12,
-                              color: Colors.grey[500],
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text(
-                          time,
-                          style: GoogleFonts.poppins(
-                            fontWeight: FontWeight.bold,
-                          ),
+                      child: Text(
+                        status,
+                        style: GoogleFonts.poppins(
+                          fontSize: 11,
+                          color: Colors.grey[600],
                         ),
-                        Container(
-                          margin: const EdgeInsets.only(top: 4),
-                          padding: const EdgeInsets.symmetric(
-                            horizontal: 8,
-                            vertical: 2,
-                          ),
-                          decoration: BoxDecoration(
-                            color: Colors.grey[100],
-                            borderRadius: BorderRadius.circular(4),
-                          ),
-                          child: Text(
-                            status,
-                            style: GoogleFonts.poppins(
-                              fontSize: 10,
-                              color: Colors.grey[600],
-                            ),
-                          ),
-                        ),
-                      ],
+                      ),
                     ),
                   ],
                 ),
-              );
-            }).toList(),
+              ],
+            ),
+          );
+        }),
       ),
     );
   }
@@ -2360,61 +2544,92 @@ class HomeTab extends StatelessWidget {
         width: 280,
         margin: const EdgeInsets.symmetric(horizontal: 8),
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(24),
-          image: DecorationImage(
-            image: CachedNetworkImageProvider(news.coverPhoto),
-            fit: BoxFit.cover,
-          ),
+          borderRadius: BorderRadius.circular(20),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.1),
-              blurRadius: 10,
+              color: const Color(0xFF0F172A).withValues(alpha: 0.08),
+              blurRadius: 12,
               offset: const Offset(0, 4),
             ),
           ],
         ),
-        child: Container(
-          decoration: BoxDecoration(
-            borderRadius: BorderRadius.circular(24),
-            gradient: LinearGradient(
-              begin: Alignment.topCenter,
-              end: Alignment.bottomCenter,
-              colors: [Colors.transparent, Colors.black.withValues(alpha: 0.8)],
-            ),
-          ),
-          padding: const EdgeInsets.all(16),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            mainAxisAlignment: MainAxisAlignment.end,
+        child: ClipRRect(
+          borderRadius: BorderRadius.circular(20),
+          child: Stack(
+            fit: StackFit.expand,
             children: [
-              Container(
-                padding: const EdgeInsets.symmetric(
-                  horizontal: 10,
-                  vertical: 4,
-                ),
-                decoration: BoxDecoration(
-                  color: Colors.black.withValues(alpha: 0.6),
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                child: Text(
-                  news.category,
-                  style: GoogleFonts.poppins(
-                    color: Colors.white,
-                    fontSize: 10,
-                    fontWeight: FontWeight.w600,
+              if (news.coverPhoto.trim().isNotEmpty)
+                CachedNetworkImage(
+                  imageUrl: news.coverPhoto,
+                  fit: BoxFit.cover,
+                  placeholder:
+                      (_, __) => Container(color: const Color(0xFFE2E8F0)),
+                  errorWidget:
+                      (_, __, ___) => Container(
+                        color: const Color(0xFFEEF2FF),
+                        child: const Icon(
+                          Icons.article_outlined,
+                          color: Color(0xFF1F3C88),
+                          size: 36,
+                        ),
+                      ),
+                )
+              else
+                Container(
+                  color: const Color(0xFFEEF2FF),
+                  child: const Icon(
+                    Icons.article_outlined,
+                    color: Color(0xFF1F3C88),
+                    size: 36,
                   ),
                 ),
-              ),
-              const SizedBox(height: 8),
-              Text(
-                news.title,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: GoogleFonts.poppins(
-                  color: Colors.white,
-                  fontSize: 14,
-                  fontWeight: FontWeight.bold,
-                  height: 1.3,
+              Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      Colors.transparent,
+                      Colors.black.withValues(alpha: 0.8),
+                    ],
+                  ),
+                ),
+                padding: const EdgeInsets.all(16),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisAlignment: MainAxisAlignment.end,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 10,
+                        vertical: 4,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.black.withValues(alpha: 0.6),
+                        borderRadius: BorderRadius.circular(20),
+                      ),
+                      child: Text(
+                        news.category,
+                        style: GoogleFonts.poppins(
+                          color: Colors.white,
+                          fontSize: 11,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      news.title,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.poppins(
+                        color: Colors.white,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                        height: 1.3,
+                      ),
+                    ),
+                  ],
                 ),
               ),
             ],
@@ -2442,13 +2657,13 @@ class HomeTab extends StatelessWidget {
           services.map((service) {
             return Expanded(
               child: Container(
-                height: 100,
+                constraints: const BoxConstraints(minHeight: 96),
                 margin: const EdgeInsets.symmetric(horizontal: 4),
                 decoration: BoxDecoration(
                   borderRadius: BorderRadius.circular(16),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: 0.05),
+                      color: const Color(0xFF0F172A).withValues(alpha: 0.04),
                       blurRadius: 10,
                       offset: const Offset(0, 4),
                     ),
@@ -2518,8 +2733,9 @@ class HomeTab extends StatelessWidget {
                             service['title'] as String,
                             textAlign: TextAlign.center,
                             maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
                             style: GoogleFonts.poppins(
-                              fontSize: 9,
+                              fontSize: 11,
                               fontWeight: FontWeight.w500,
                             ),
                           ),
@@ -2611,7 +2827,7 @@ class HomeTab extends StatelessWidget {
               action,
               style: GoogleFonts.poppins(
                 fontSize: 12,
-                color: Colors.blueAccent,
+                color: const Color(0xFF1F3C88),
                 fontWeight: FontWeight.w600,
               ),
             ),
@@ -2624,91 +2840,207 @@ class HomeTab extends StatelessWidget {
     final row1 = [
       {
         'title': 'Data Siswa',
-        'icon': Icons.people_outline,
-        'color': Colors.blue,
+        'icon': Icons.people_outline_rounded,
+        'color': const Color(0xFF1F3C88),
       },
       {
         'title': 'Data Guru',
-        'icon': Icons.person_outline,
-        'color': Colors.green,
+        'icon': Icons.person_outline_rounded,
+        'color': const Color(0xFF059669),
       },
       {
         'title': 'Data Kelas',
         'icon': Icons.meeting_room_outlined,
-        'color': Colors.orange,
+        'color': const Color(0xFFD97706),
       },
     ];
     final row2 = [
       {
         'title': 'Mata Pelajaran',
         'icon': Icons.book_outlined,
-        'color': Colors.purple,
+        'color': const Color(0xFF2563EB),
       },
       {
         'title': 'RPP',
-        'subtitle': 'Rencana Pembelajaran',
         'icon': Icons.assignment_outlined,
-        'color': Colors.indigo,
+        'color': const Color(0xFF1F3C88),
       },
       {
         'title': 'Rekap Presensi',
         'icon': Icons.assignment_ind_outlined,
-        'color': Colors.redAccent,
+        'color': const Color(0xFFDC2626),
       },
     ];
     final row3 = [
       {
         'title': 'Kalender Akademik',
         'icon': Icons.event_note_outlined,
-        'color': Colors.teal,
+        'color': const Color(0xFF0284C7),
       },
       {
         'title': 'Absensi Makan',
         'icon': Icons.restaurant_rounded,
-        'color': Colors.orange,
+        'color': const Color(0xFFEA580C),
       },
       {
         'title': 'Aktivitas Siswa',
         'icon': Icons.local_activity_outlined,
-        'color': Colors.teal,
+        'color': const Color(0xFF059669),
       },
     ];
 
+    Widget buildQuickAction({
+      required String title,
+      required IconData icon,
+      required Color color,
+      required Color bgColor,
+    }) {
+      return Material(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(18),
+        child: InkWell(
+          onTap: () => _handleMenuNavigation(context, title),
+          borderRadius: BorderRadius.circular(18),
+          child: Container(
+            constraints: const BoxConstraints(minHeight: 74),
+            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(18),
+              boxShadow: [
+                BoxShadow(
+                  color: const Color(0xFF0F172A).withValues(alpha: 0.045),
+                  blurRadius: 14,
+                  offset: const Offset(0, 5),
+                ),
+              ],
+            ),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: bgColor,
+                    borderRadius: BorderRadius.circular(12),
+                  ),
+                  child: Icon(icon, color: color, size: 20),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    title,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: GoogleFonts.poppins(
+                      fontSize: 12,
+                      fontWeight: FontWeight.w600,
+                      color: const Color(0xFF0F172A),
+                      height: 1.25,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
+
     return Column(
       children: [
-        _buildFullWidthMenuCard(context, {
-          'title': 'Jadwal Mengajar',
-          'subtitle': 'Lihat jadwal hari ini',
-          'icon': Icons.calendar_today_rounded,
-          'color': const Color(0xFF2563EB),
-          'gradientColors': [const Color(0xFF2563EB), const Color(0xFF3B82F6)],
-          'textColor': Colors.white,
-          'iconColor': Colors.white,
-          'iconBgColor': Colors.white.withValues(alpha: 0.2),
-        }),
+        // 1. Primary Hero Card — Jadwal Mengajar
+        Material(
+          color: Colors.transparent,
+          borderRadius: BorderRadius.circular(20),
+          child: InkWell(
+            onTap: () => _handleMenuNavigation(context, 'Jadwal Mengajar'),
+            borderRadius: BorderRadius.circular(20),
+            child: Ink(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+              decoration: BoxDecoration(
+                borderRadius: BorderRadius.circular(20),
+                gradient: const LinearGradient(
+                  colors: [Color(0xFF1F3C88), Color(0xFF2B52B8)],
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                ),
+                boxShadow: [
+                  BoxShadow(
+                    color: const Color(0xFF1F3C88).withValues(alpha: 0.22),
+                    blurRadius: 16,
+                    offset: const Offset(0, 6),
+                  ),
+                ],
+              ),
+              child: Row(
+                children: [
+                  Container(
+                    width: 44,
+                    height: 44,
+                    decoration: BoxDecoration(
+                      color: Colors.white.withValues(alpha: 0.16),
+                      borderRadius: BorderRadius.circular(14),
+                    ),
+                    child: const Icon(
+                      Icons.calendar_today_rounded,
+                      color: Colors.white,
+                      size: 21,
+                    ),
+                  ),
+                  const SizedBox(width: 14),
+                  Expanded(
+                    child: Text(
+                      'Jadwal Mengajar',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: GoogleFonts.poppins(
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                  const Icon(
+                    Icons.chevron_right_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
         const SizedBox(height: 12),
-        _buildFullWidthMenuCard(context, {
-          'title': 'Input Penilaian Siswa',
-          'subtitle': 'Input nilai akademik siswa',
-          'icon': Icons.grade_rounded,
-          'color': const Color(0xFF7C3AED),
-          'gradientColors': [const Color(0xFF7C3AED), const Color(0xFF8B5CF6)],
-          'textColor': Colors.white,
-          'iconColor': Colors.white,
-          'iconBgColor': Colors.white.withValues(alpha: 0.2),
-        }),
+
+        // 2. Two Side-by-Side Soft Feature Cards
+        IntrinsicHeight(
+          child: Row(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              Expanded(
+                child: buildQuickAction(
+                  title: 'Input Penilaian Siswa',
+                  icon: Icons.edit_note_rounded,
+                  color: const Color(0xFF2563EB),
+                  bgColor: const Color(0xFFEFF6FF),
+                ),
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: buildQuickAction(
+                  title: 'Koreksi LJK',
+                  icon: Icons.document_scanner_rounded,
+                  color: const Color(0xFF0284C7),
+                  bgColor: const Color(0xFFE0F2FE),
+                ),
+              ),
+            ],
+          ),
+        ),
         const SizedBox(height: 12),
-        _buildFullWidthMenuCard(context, {
-          'title': 'Koreksi LJK (OMR)',
-          'subtitle': 'Pindai lembar jawaban ujian siswa',
-          'icon': Icons.document_scanner_rounded,
-          'color': const Color(0xFF0D9488),
-          'gradientColors': [const Color(0xFF0D9488), const Color(0xFF14B8A6)],
-          'textColor': Colors.white,
-          'iconColor': Colors.white,
-          'iconBgColor': Colors.white.withValues(alpha: 0.2),
-        }),
-        const SizedBox(height: 12),
+
+        // 3. Clean 3x3 Administrative & Academic Grid
         Row(
           children:
               row1
@@ -2739,8 +3071,7 @@ class HomeTab extends StatelessWidget {
         AccessControl.can('access_tahfidz_monitoring');
     final bool canAccessTahfidzOps =
         AccessControl.can('can_access_tahfidz') ||
-        AccessControl.can('access_tahfidz') ||
-        !canAccessMonitoring; // Fallback so ops are shown if monitoring is off
+        AccessControl.can('access_tahfidz');
     final bool isUserKoordinator =
         isKoordinator || AccessControl.can('is_koordinator');
 
@@ -2937,15 +3268,15 @@ class HomeTab extends StatelessWidget {
 
   Widget _buildMenuCard(BuildContext context, Map<String, dynamic> menu) {
     return Container(
-      height: 110,
-      margin: const EdgeInsets.symmetric(horizontal: 2, vertical: 4),
+      constraints: const BoxConstraints(minHeight: 104),
+      margin: const EdgeInsets.symmetric(horizontal: 3, vertical: 4),
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(16),
         boxShadow: [
           BoxShadow(
-            color: Colors.black.withValues(alpha: 0.05),
-            blurRadius: 8,
+            color: const Color(0xFF0F172A).withValues(alpha: 0.04),
+            blurRadius: 10,
             offset: const Offset(0, 4),
           ),
         ],
@@ -2957,12 +3288,12 @@ class HomeTab extends StatelessWidget {
         child: InkWell(
           onTap: () => _handleMenuNavigation(context, menu['title'] as String),
           child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 8),
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 10),
             child: Column(
               mainAxisAlignment: MainAxisAlignment.center,
               children: [
                 Container(
-                  padding: const EdgeInsets.all(8),
+                  padding: const EdgeInsets.all(9),
                   decoration: BoxDecoration(
                     color: (menu['color'] as Color).withValues(alpha: 0.1),
                     shape: BoxShape.circle,
@@ -2979,12 +3310,12 @@ class HomeTab extends StatelessWidget {
                   textAlign: TextAlign.center,
                   maxLines: 2,
                   softWrap: true,
-                  overflow: TextOverflow.visible,
+                  overflow: TextOverflow.ellipsis,
                   style: GoogleFonts.poppins(
-                    fontSize: 9,
-                    height: 1.2,
+                    fontSize: 11,
+                    height: 1.25,
                     fontWeight: FontWeight.w500,
-                    color: Colors.black87,
+                    color: const Color(0xFF1E293B),
                   ),
                 ),
               ],
@@ -3204,7 +3535,7 @@ class HomeTab extends StatelessWidget {
         context,
         MaterialPageRoute(builder: (context) => const StudentGradingScreen()),
       );
-    } else if (navTitle == 'Koreksi LJK (OMR)') {
+    } else if (navTitle == 'Koreksi LJK' || navTitle == 'Koreksi LJK (OMR)') {
       Navigator.push(
         context,
         MaterialPageRoute(builder: (context) => const ExamPackageListScreen()),
@@ -3311,21 +3642,29 @@ class HomeTab extends StatelessWidget {
         MaterialPageRoute(builder: (context) => const AbsensiAsramaScreen()),
       );
     } else if (navTitle == 'Absensi Makan') {
-      if (deptName.toLowerCase().contains('kesantrian') ||
-          positionName.toLowerCase().contains('musyrif') ||
-          positionName.toLowerCase().contains('kesantrian')) {
-        Navigator.push(
-          context,
-          MaterialPageRoute(builder: (context) => const AbsensiMakanScreen()),
-        );
-      } else {
-        // Assume Pendidikan/Wali Kelas
+      final bool isMusyrif = positionName.toLowerCase().contains('musyrif');
+      final bool isKesantrian =
+          isMusyrif ||
+          deptName.toLowerCase().contains('kesantrian') ||
+          positionName.toLowerCase().contains('kesantrian');
+      final bool isOperator = isKesantrian || isWaliKelas;
+      final WidgetBuilder operatorPage =
+          isKesantrian
+              ? (_) => const AbsensiMakanScreen()
+              : (_) => const AbsensiMakanPendidikanScreen();
+
+      if (AccessControl.can('can_access_meal_monitoring')) {
         Navigator.push(
           context,
           MaterialPageRoute(
-            builder: (context) => const AbsensiMakanPendidikanScreen(),
+            builder:
+                (_) => MealMonitoringPimpinanScreen(
+                  operatorBuilder: isOperator ? operatorPage : null,
+                ),
           ),
         );
+      } else {
+        Navigator.push(context, MaterialPageRoute(builder: operatorPage));
       }
     } else if (navTitle == 'Lapor Pelanggaran') {
       Navigator.push(

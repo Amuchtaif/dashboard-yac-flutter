@@ -165,7 +165,15 @@ class PerpulanganService {
 
   Future<Map<String, dynamic>> updateStatus(int permitId, String status) async {
     try {
-      final payload = {"permit_id": permitId, "status": status};
+      final prefs = await SharedPreferences.getInstance();
+      final rawId = prefs.get('userId') ?? prefs.get('user_id');
+      final int? userId =
+          rawId is int ? rawId : int.tryParse(rawId?.toString() ?? '');
+      final payload = {
+        "permit_id": permitId,
+        "status": status,
+        if (userId != null) "user_id": userId,
+      };
       final response = await http.post(
         Uri.parse(ApiConstants.perpulanganUpdateStatus),
         headers: {

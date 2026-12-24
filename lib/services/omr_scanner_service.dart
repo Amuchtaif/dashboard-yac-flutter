@@ -87,6 +87,7 @@ class _OmrIsolatePayload {
   final OmrLayoutModel omrLayout;
   final List<AnswerKeyModel> answerKeys;
   final List<Point2D>? qrCorners;
+  final List<Point2D>? prelockedCorners;
   final bool annotateImage;
   final int maxWorkWidth;
 
@@ -95,6 +96,7 @@ class _OmrIsolatePayload {
     required this.omrLayout,
     required this.answerKeys,
     this.qrCorners,
+    this.prelockedCorners,
     required this.annotateImage,
     required this.maxWorkWidth,
   });
@@ -128,9 +130,10 @@ class OmrScannerService {
     required OmrLayoutModel omrLayout,
     required List<AnswerKeyModel> answerKeys,
     List<Point2D>? qrCorners,
+    List<Point2D>? prelockedCorners,
     bool annotateImage = false,
   }) async {
-    final maxWorkW = annotateImage ? 1150 : 520;
+    final maxWorkW = annotateImage ? 960 : 600;
 
     final result = await compute(
       _runOmrScanIsolate,
@@ -139,13 +142,14 @@ class OmrScannerService {
         omrLayout: omrLayout,
         answerKeys: answerKeys,
         qrCorners: qrCorners,
+        prelockedCorners: prelockedCorners,
         annotateImage: annotateImage,
         maxWorkWidth: maxWorkW,
       ),
     );
 
-    // Jika mode review/simpan, tuliskan preview JPEG anotasi ke temp dir di main isolate
-    if (annotateImage && result.annotatedImageBytes.isNotEmpty) {
+    // Jika mode review/simpan, tuliskan preview JPEG anotasi ke temp dir di main isolate (non-web)
+    if (!kIsWeb && annotateImage && result.annotatedImageBytes.isNotEmpty) {
       try {
         final tempDir = await getTemporaryDirectory();
         final tempFilePath =
@@ -222,18 +226,26 @@ OmrScanResult _runOmrScanIsolate(_OmrIsolatePayload payload) {
   // Tahap 1: Segmentasi kertas putih & isolasi background meja/clipboard
   final paperInfo = _segmentWhitePaper(gray, w, h);
 
-  // Tahap 2: Deteksi 3-Tier Lokasi Box OMR (Marker Sudut -> QR/Kertas -> Template Grid Registration)
-  final alignment = _alignOmrBox(
-    gray: gray,
-    blur: blur,
-    w: w,
-    h: h,
-    paper: paperInfo,
-    omrLayout: payload.omrLayout,
-    qrCorners: scaledQrCorners,
-  );
-
-  final workCorners = alignment.corners; // TL, TR, BR, BL pada workImg
+  // Tahap 2: Deteksi 3-Tier Lokasi Box OMR (atau pakai prelockedCorners dari Live AR)
+  late final List<Point2D> workCorners;
+  if (payload.prelockedCorners != null &&
+      payload.prelockedCorners!.length == 4) {
+    workCorners =
+        payload.prelockedCorners!
+            .map((p) => Point2D(p.x * scaleToWork, p.y * scaleToWork))
+            .toList();
+  } else {
+    final alignment = _alignOmrBox(
+      gray: gray,
+      blur: blur,
+      w: w,
+      h: h,
+      paper: paperInfo,
+      omrLayout: payload.omrLayout,
+      qrCorners: scaledQrCorners,
+    );
+    workCorners = alignment.corners; // TL, TR, BR, BL pada workImg
+  }
 
   // Homography antara kanvas standar [1000 x 1076] dan workImg
   final dstBox = [
@@ -432,7 +444,7 @@ _PaperInfo _segmentWhitePaper(Uint8List gray, int w, int h) {
           // Hanya anggap rotasi bila kedua sisi miring ke arah yang sama
           if (angL * angR > 0) {
             final avgAng = (angL + angR) * 0.5;
-            if (avgAng.abs() < 0.14) skewRad = avgAng;
+            if (avgAng.abs() < 0.35) skewRad = avgAng;
           }
         }
       }
@@ -514,7 +526,7 @@ _AlignmentResult _alignOmrBox({
     final qH = qTL.distanceTo(qBL);
     if (qW > 8 && qH > 8) {
       final rawAng = math.atan2(qTR.y - qTL.y, qTR.x - qTL.x);
-      if (rawAng.abs() < 0.25) {
+      if (rawAng.abs() < 0.38) {
         qrTheta = rawAng;
       }
       // Di print_ljk.php: QR size 24mm, omr anchor box width 172mm -> ratio ~7.17
@@ -577,50 +589,59 @@ _AlignmentResult _alignOmrBox({
   double bestX0 = paper.centerX - baseWb * 0.5;
   double bestY0 = yMinSearch;
   double bestWb = baseWb;
+  double bestTheta = qrTheta;
 
   final scales = [0.82, 0.88, 0.94, 1.00, 1.06, 1.12, 1.18];
   final stepDx = math.max(3.0, (w * 0.010));
   final stepDy = math.max(2.5, (h * 0.004));
-  final maxDx = math.max(24.0, paper.width * 0.14);
+  final maxDx = math.max(24.0, paper.width * 0.16);
+  final angleOffsets = [-0.14, -0.07, 0.0, 0.07, 0.14];
 
-  final cosT = math.cos(qrTheta);
-  final sinT = math.sin(qrTheta);
+  // Coarse search (termasuk variasi sudut miring +-8 derajat sekitar qrTheta)
+  for (final dAng in angleOffsets) {
+    final theta = qrTheta + dAng;
+    final cosT = math.cos(theta);
+    final sinT = math.sin(theta);
 
-  // Coarse search
-  for (final sc in scales) {
-    final wb = baseWb * sc;
-    final hb = wb * hwRatio;
-    if (wb < w * 0.30 || wb > w * 1.10) continue;
-    final x0Base = paper.centerX - wb * 0.5;
+    for (final sc in scales) {
+      final wb = baseWb * sc;
+      final hb = wb * hwRatio;
+      if (wb < w * 0.30 || wb > w * 1.10) continue;
+      final x0Base = paper.centerX - wb * 0.5;
 
-    for (double dx = -maxDx; dx <= maxDx; dx += stepDx) {
-      final x0 = x0Base + dx;
-      if (x0 < -wb * 0.15 || x0 + wb > w + wb * 0.15) continue;
+      for (double dx = -maxDx; dx <= maxDx; dx += stepDx) {
+        final x0 = x0Base + dx;
+        if (x0 < -wb * 0.15 || x0 + wb > w + wb * 0.15) continue;
 
-      for (double y0 = yMinSearch; y0 <= yMaxSearch; y0 += stepDy) {
-        if (y0 + hb * 0.55 > h) continue;
-        final score = _scoreGridHypothesis(
-          blur: blur,
-          w: w,
-          h: h,
-          x0: x0,
-          y0: y0,
-          wb: wb,
-          hb: hb,
-          cosT: cosT,
-          sinT: sinT,
-          features: gridFeatures,
-          paperWhite: paper.paperWhite,
-        );
-        if (score > bestScore) {
-          bestScore = score;
-          bestX0 = x0;
-          bestY0 = y0;
-          bestWb = wb;
+        for (double y0 = yMinSearch; y0 <= yMaxSearch; y0 += stepDy) {
+          if (y0 + hb * 0.55 > h) continue;
+          final score = _scoreGridHypothesis(
+            blur: blur,
+            w: w,
+            h: h,
+            x0: x0,
+            y0: y0,
+            wb: wb,
+            hb: hb,
+            cosT: cosT,
+            sinT: sinT,
+            features: gridFeatures,
+            paperWhite: paper.paperWhite,
+          );
+          if (score > bestScore) {
+            bestScore = score;
+            bestX0 = x0;
+            bestY0 = y0;
+            bestWb = wb;
+            bestTheta = theta;
+          }
         }
       }
     }
   }
+
+  final cosT = math.cos(bestTheta);
+  final sinT = math.sin(bestTheta);
 
   // Anti-periodicity guard: bandingkan tepat +-1 baris dan +-1 kolom opsi
   final shiftY = gridFeatures.stepY * (bestWb * hwRatio);
@@ -659,7 +680,7 @@ _AlignmentResult _alignOmrBox({
   double fineX0 = bestX0;
   double fineY0 = bestY0;
   double fineWb = bestWb;
-  double fineTheta = qrTheta;
+  double fineTheta = bestTheta;
 
   final fineStep = math.max(1.5, w * 0.003);
   final fineRangeScale = bestWb * 0.06;
@@ -771,15 +792,16 @@ List<Point2D>? _detectFiducialSquaresInsidePaper({
   final maxSide = math.max(10, (estMarkerSide * 2.25).round());
   final minArea = math.max(16, (minSide * minSide * 0.62).round());
 
-  // Area pencarian cukup longgar ke samping/bawah agar keystone kertas tidak memotong kotak sudut
-  final padX = math.max(4.0, paper.width * 0.06);
+  // Area pencarian cukup longgar ke samping/atas/bawah agar LJK miring tidak terpotong
+  final padX = math.max(6.0, paper.width * 0.10);
   final pLeft = (paper.left - padX).round().clamp(1, w - 2);
   final pRight = (paper.right + padX).round().clamp(1, w - 2);
-  final pTop =
+  final qrTopGuard =
       qrBotY != null
-          ? (qrBotY + 3.0).round().clamp(1, h - 2)
-          : (paper.top + paper.height * 0.14).round().clamp(1, h - 2);
-  final pBot = (paper.bot + 8.0).round().clamp(1, h - 2);
+          ? math.min(qrBotY - paper.height * 0.06, paper.top + paper.height * 0.14)
+          : (paper.top + paper.height * 0.10);
+  final pTop = qrTopGuard.round().clamp(1, h - 2);
+  final pBot = (paper.bot + 10.0).round().clamp(1, h - 2);
 
   if (pRight - pLeft < 40 || pBot - pTop < 40) return null;
 
@@ -923,10 +945,10 @@ List<Point2D>? _detectFiducialSquaresInsidePaper({
 
   if (candidates.length < 3) return null;
 
-  // Batasi kandidat hanya di pinggir kiri (<32% kertas) dan pinggir kanan (>68% kertas)
-  // agar bulatan jawaban di area tengah tidak pernah dianggap marker sudut!
-  final leftBoundX = paper.left + paper.width * 0.32;
-  final rightBoundX = paper.right - paper.width * 0.32;
+  // Batasi kandidat di area kiri (<36% kertas) dan kanan (>64% kertas)
+  // agar bulatan jawaban di area tengah tidak dianggap marker sudut, namun tetap toleran saat miring
+  final leftBoundX = paper.left + paper.width * 0.36;
+  final rightBoundX = paper.right - paper.width * 0.36;
   final midY = (pTop + pBot) * 0.5;
 
   final tlList = <_BlobCandidate>[];
@@ -983,14 +1005,14 @@ List<Point2D>? _detectFiducialSquaresInsidePaper({
     final ratio = avgH / avgW;
     if ((ratio - boxRatioHW).abs() > 0.24) return false;
 
-    // Cek ortogonalitas sudut (menolak jajaran genjang miring ekstrem > ~14 derajat shear)
+    // Cek ortogonalitas sudut (toleransi kemiringan/perspektif hingga ~17.5 derajat)
     final vTopX = tr.x - tl.x;
     final vTopY = tr.y - tl.y;
     final vLeftX = bl.x - tl.x;
     final vLeftY = bl.y - tl.y;
     final dotTL = (vTopX * vLeftX + vTopY * vLeftY).abs();
     final cosTL = dotTL / math.max(1.0, topW * leftH);
-    if (cosTL > 0.22) return false;
+    if (cosTL > 0.30) return false;
 
     return true;
   }

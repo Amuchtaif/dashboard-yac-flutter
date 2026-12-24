@@ -24,6 +24,18 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
   // Tab 2 - Approval
   bool _isLoadingApproval = true;
   List<dynamic> _pendingList = [];
+  String? _errorMessage;
+
+  String _safeInitial(dynamic value) {
+    final str = value?.toString().trim() ?? '';
+    return str.isEmpty ? '?' : str.substring(0, 1).toUpperCase();
+  }
+
+  String _safeTimePrefix(dynamic value, {String fallback = '--:--'}) {
+    final str = value?.toString().trim() ?? '';
+    if (str.isEmpty) return fallback;
+    return str.length >= 5 ? str.substring(0, 5) : str;
+  }
 
   @override
   void initState() {
@@ -44,6 +56,7 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
     setState(() {
       _isLoadingKehadiran = true;
       _isLoadingApproval = true;
+      _errorMessage = null;
     });
     try {
       final dateStr = DateFormat('yyyy-MM-dd').format(_selectedDate);
@@ -62,6 +75,11 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
       }
     } catch (e) {
       debugPrint("Error fetching data: $e");
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Gagal memuat data kehadiran pengampu.';
+        });
+      }
     } finally {
       if (mounted) {
         setState(() {
@@ -71,11 +89,6 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
       }
     }
   }
-
-  // Keep these for individual refresh if needed, but updated to call _fetchAllData or be simplified
-  Future<void> _fetchKehadiranData() async => _fetchAllData();
-  Future<void> _fetchPendingAttendance() async => _fetchAllData();
-
 
   Future<void> _handleVerification(int id, String action, String name) async {
     final index = _pendingList.indexWhere(
@@ -110,7 +123,7 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
         ),
       );
       // Refresh kehadiran tab too
-      _fetchKehadiranData();
+      _fetchAllData();
     } else {
       setState(() {
         _pendingList.insert(index, item);
@@ -193,32 +206,40 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
               Icon(Icons.calendar_today, size: 20, color: Colors.indigo[400]),
               const SizedBox(width: 12),
               Expanded(
-                child: InkWell(
-                  onTap: () async {
-                    final picked = await showDatePicker(
-                      context: context,
-                      initialDate: _selectedDate,
-                      firstDate: DateTime(2020),
-                      lastDate: DateTime(2030),
-                    );
-                    if (picked != null) {
-                      setState(() => _selectedDate = picked);
-                      _fetchKehadiranData();
-                      _fetchPendingAttendance();
-                    }
-                  },
-                  child: Text(
-                    DateFormat('dd MMMM yyyy', 'id_ID').format(_selectedDate),
-                    style: GoogleFonts.poppins(
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                      color: Colors.black87,
+                child: Semantics(
+                  button: true,
+                  label: 'Pilih tanggal kehadiran',
+                  child: InkWell(
+                    onTap: () async {
+                      final picked = await showDatePicker(
+                        context: context,
+                        initialDate: _selectedDate,
+                        firstDate: DateTime(2020),
+                        lastDate: DateTime(2030),
+                      );
+                      if (!mounted) return;
+                      if (picked != null) {
+                        setState(() => _selectedDate = picked);
+                        _fetchAllData();
+                      }
+                    },
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 8),
+                      child: Text(
+                        DateFormat('dd MMMM yyyy', 'id_ID').format(_selectedDate),
+                        style: GoogleFonts.poppins(
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                          color: Colors.black87,
+                        ),
+                      ),
                     ),
                   ),
                 ),
               ),
               IconButton(
                 icon: const Icon(Icons.chevron_left),
+                tooltip: 'Hari sebelumnya',
                 onPressed: () {
                   setState(
                     () =>
@@ -226,12 +247,12 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
                           const Duration(days: 1),
                         ),
                   );
-                  _fetchKehadiranData();
-                  _fetchPendingAttendance();
+                  _fetchAllData();
                 },
               ),
               IconButton(
                 icon: const Icon(Icons.chevron_right),
+                tooltip: 'Hari berikutnya',
                 onPressed: () {
                   setState(
                     () =>
@@ -239,8 +260,7 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
                           const Duration(days: 1),
                         ),
                   );
-                  _fetchKehadiranData();
-                  _fetchPendingAttendance();
+                  _fetchAllData();
                 },
               ),
             ],
@@ -254,9 +274,11 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
               _isLoadingKehadiran
                   ? const Center(child: CircularProgressIndicator())
                   : RefreshIndicator(
-                    onRefresh: _fetchKehadiranData,
+                    onRefresh: _fetchAllData,
                     child:
-                        _attendanceList.isEmpty
+                        _errorMessage != null
+                            ? _buildErrorState()
+                            : _attendanceList.isEmpty
                             ? _buildEmptyKehadiran()
                             : ListView.builder(
                               padding: const EdgeInsets.all(16),
@@ -332,19 +354,77 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
     );
   }
 
+  Widget _buildErrorState() {
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(
+              height: constraints.maxHeight,
+              child: Center(
+                child: Padding(
+                  padding: const EdgeInsets.all(24),
+                  child: Column(
+                    mainAxisAlignment: MainAxisAlignment.center,
+                    children: [
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 64,
+                        color: Colors.red[300],
+                      ),
+                      const SizedBox(height: 16),
+                      Text(
+                        _errorMessage ?? 'Terjadi kesalahan',
+                        textAlign: TextAlign.center,
+                        style: GoogleFonts.poppins(color: Colors.grey[700]),
+                      ),
+                      const SizedBox(height: 16),
+                      ElevatedButton.icon(
+                        onPressed: _fetchAllData,
+                        icon: const Icon(Icons.refresh_rounded),
+                        label: const Text('Coba Lagi'),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+  }
+
   Widget _buildEmptyKehadiran() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Icon(Icons.person_off_rounded, size: 64, color: Colors.grey[300]),
-          const SizedBox(height: 16),
-          Text(
-            'Belum ada kehadiran pengampu',
-            style: GoogleFonts.poppins(color: Colors.grey[500]),
-          ),
-        ],
-      ),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(
+              height: constraints.maxHeight,
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(
+                      Icons.person_off_rounded,
+                      size: 64,
+                      color: Colors.grey[300],
+                    ),
+                    const SizedBox(height: 16),
+                    Text(
+                      'Belum ada kehadiran pengampu',
+                      style: GoogleFonts.poppins(color: Colors.grey[500]),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        );
+      },
     );
   }
 
@@ -402,7 +482,7 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
                   radius: 20,
                   backgroundColor: statusColor.withValues(alpha: 0.1),
                   child: Text(
-                    teacherName.toString().substring(0, 1).toUpperCase(),
+                    _safeInitial(teacherName),
                     style: GoogleFonts.poppins(
                       fontWeight: FontWeight.bold,
                       color: statusColor,
@@ -518,11 +598,7 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
                 Icon(Icons.login, size: 14, color: Colors.green[400]),
                 const SizedBox(width: 4),
                 Text(
-                  checkIn.length > 5
-                      ? checkIn.substring(0, 5)
-                      : checkIn.isEmpty
-                      ? '--:--'
-                      : checkIn,
+                  _safeTimePrefix(checkIn),
                   style: GoogleFonts.poppins(
                     fontSize: 12,
                     color: Colors.grey[700],
@@ -533,7 +609,7 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
                   Icon(Icons.logout, size: 14, color: Colors.red[400]),
                   const SizedBox(width: 4),
                   Text(
-                    checkOut.length > 5 ? checkOut.substring(0, 5) : checkOut,
+                    _safeTimePrefix(checkOut, fallback: ''),
                     style: GoogleFonts.poppins(
                       fontSize: 12,
                       color: Colors.grey[700],
@@ -556,9 +632,11 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
       return const Center(child: CircularProgressIndicator());
     }
     return RefreshIndicator(
-      onRefresh: _fetchPendingAttendance,
+      onRefresh: _fetchAllData,
       child:
-          _pendingList.isEmpty
+          _errorMessage != null
+              ? _buildErrorState()
+              : _pendingList.isEmpty
               ? _buildEmptyApproval()
               : ListView.builder(
                 padding: const EdgeInsets.all(20),
@@ -571,38 +649,53 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
   }
 
   Widget _buildEmptyApproval() {
-    return Center(
-      child: Column(
-        mainAxisAlignment: MainAxisAlignment.center,
-        children: [
-          Container(
-            padding: const EdgeInsets.all(20),
-            decoration: BoxDecoration(
-              color: Colors.green[50],
-              shape: BoxShape.circle,
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        return ListView(
+          physics: const AlwaysScrollableScrollPhysics(),
+          children: [
+            SizedBox(
+              height: constraints.maxHeight,
+              child: Center(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Container(
+                      padding: const EdgeInsets.all(20),
+                      decoration: BoxDecoration(
+                        color: Colors.green[50],
+                        shape: BoxShape.circle,
+                      ),
+                      child: Icon(
+                        Icons.check_circle_outline_rounded,
+                        size: 80,
+                        color: Colors.green[400],
+                      ),
+                    ),
+                    const SizedBox(height: 20),
+                    Text(
+                      "Semua Beres!",
+                      style: GoogleFonts.poppins(
+                        fontSize: 20,
+                        fontWeight: FontWeight.bold,
+                        color: const Color(0xFF2D3142),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      "Semua kehadiran telah terverifikasi",
+                      style: GoogleFonts.poppins(
+                        fontSize: 14,
+                        color: Colors.grey[500],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
             ),
-            child: Icon(
-              Icons.check_circle_outline_rounded,
-              size: 80,
-              color: Colors.green[400],
-            ),
-          ),
-          const SizedBox(height: 20),
-          Text(
-            "Semua Beres!",
-            style: GoogleFonts.poppins(
-              fontSize: 20,
-              fontWeight: FontWeight.bold,
-              color: const Color(0xFF2D3142),
-            ),
-          ),
-          const SizedBox(height: 8),
-          Text(
-            "Semua kehadiran telah terverifikasi",
-            style: GoogleFonts.poppins(fontSize: 14, color: Colors.grey[500]),
-          ),
-        ],
-      ),
+          ],
+        );
+      },
     );
   }
 
@@ -614,10 +707,7 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
       notes = "Halaqoh $notes";
     }
     final photoUrl = record['teacher_photo'];
-    final timeIn =
-        record['check_in_time'] != null && record['check_in_time'] != ''
-            ? record['check_in_time'].toString().substring(0, 5)
-            : '--:--';
+    final timeIn = _safeTimePrefix(record['check_in_time']);
 
     final attendanceId = int.tryParse(record['id'].toString()) ?? 0;
 
@@ -653,22 +743,32 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
                       ),
                     ],
                     color: Colors.grey[100],
-                    image:
-                        (photoUrl != null && photoUrl != '')
-                            ? DecorationImage(
-                              image: CachedNetworkImageProvider(photoUrl),
-                              fit: BoxFit.cover,
-                            )
-                            : null,
                   ),
-                  child:
-                      (photoUrl == null || photoUrl == '')
-                          ? Icon(
-                            Icons.person,
-                            color: Colors.grey[400],
-                            size: 30,
-                          )
-                          : null,
+                  child: ClipOval(
+                    child:
+                        (photoUrl != null && photoUrl.toString().isNotEmpty)
+                            ? CachedNetworkImage(
+                              imageUrl: photoUrl.toString(),
+                              fit: BoxFit.cover,
+                              placeholder:
+                                  (context, url) => Icon(
+                                    Icons.person,
+                                    color: Colors.grey[400],
+                                    size: 30,
+                                  ),
+                              errorWidget:
+                                  (context, url, error) => Icon(
+                                    Icons.person,
+                                    color: Colors.grey[400],
+                                    size: 30,
+                                  ),
+                            )
+                            : Icon(
+                              Icons.person,
+                              color: Colors.grey[400],
+                              size: 30,
+                            ),
+                  ),
                 ),
                 const SizedBox(width: 16),
                 Expanded(
@@ -764,71 +864,79 @@ class _AbsensiPengampuScreenState extends State<AbsensiPengampuScreen>
             child: Row(
               children: [
                 Expanded(
-                  child: ElevatedButton(
-                    onPressed:
-                        () => _handleVerification(
-                          attendanceId,
-                          'reject',
-                          teacherName,
-                        ),
-                    style: ElevatedButton.styleFrom(
-                      elevation: 0,
-                      backgroundColor: Colors.red[50],
-                      foregroundColor: Colors.red[600],
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                        side: BorderSide(color: Colors.red[100]!),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.close_rounded, size: 20),
-                        const SizedBox(width: 8),
-                        Text(
-                          "Tolak",
-                          style: GoogleFonts.poppins(
-                            fontWeight: FontWeight.bold,
+                  child: Semantics(
+                    button: true,
+                    label: 'Tolak kehadiran $teacherName',
+                    child: ElevatedButton(
+                      onPressed:
+                          () => _handleVerification(
+                            attendanceId,
+                            'reject',
+                            teacherName,
                           ),
+                      style: ElevatedButton.styleFrom(
+                        elevation: 0,
+                        backgroundColor: Colors.red[50],
+                        foregroundColor: Colors.red[600],
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
+                          side: BorderSide(color: Colors.red[100]!),
                         ),
-                      ],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.close_rounded, size: 20),
+                          const SizedBox(width: 8),
+                          Text(
+                            "Tolak",
+                            style: GoogleFonts.poppins(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),
                 const SizedBox(width: 12),
                 Expanded(
-                  child: ElevatedButton(
-                    onPressed:
-                        () => _handleVerification(
-                          attendanceId,
-                          'approve',
-                          teacherName,
-                        ),
-                    style: ElevatedButton.styleFrom(
-                      elevation: 0,
-                      backgroundColor: const Color(0xFF42A5F5),
-                      foregroundColor: Colors.white,
-                      padding: const EdgeInsets.symmetric(vertical: 14),
-                      shadowColor: const Color(
-                        0xFF42A5F5,
-                      ).withValues(alpha: 0.4),
-                      shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(16),
-                      ),
-                    ),
-                    child: Row(
-                      mainAxisAlignment: MainAxisAlignment.center,
-                      children: [
-                        const Icon(Icons.check_rounded, size: 20),
-                        const SizedBox(width: 8),
-                        Text(
-                          "Verifikasi",
-                          style: GoogleFonts.poppins(
-                            fontWeight: FontWeight.bold,
+                  child: Semantics(
+                    button: true,
+                    label: 'Verifikasi kehadiran $teacherName',
+                    child: ElevatedButton(
+                      onPressed:
+                          () => _handleVerification(
+                            attendanceId,
+                            'approve',
+                            teacherName,
                           ),
+                      style: ElevatedButton.styleFrom(
+                        elevation: 0,
+                        backgroundColor: const Color(0xFF42A5F5),
+                        foregroundColor: Colors.white,
+                        padding: const EdgeInsets.symmetric(vertical: 14),
+                        shadowColor: const Color(
+                          0xFF42A5F5,
+                        ).withValues(alpha: 0.4),
+                        shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(16),
                         ),
-                      ],
+                      ),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          const Icon(Icons.check_rounded, size: 20),
+                          const SizedBox(width: 8),
+                          Text(
+                            "Verifikasi",
+                            style: GoogleFonts.poppins(
+                              fontWeight: FontWeight.bold,
+                            ),
+                          ),
+                        ],
+                      ),
                     ),
                   ),
                 ),

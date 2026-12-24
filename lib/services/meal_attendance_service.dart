@@ -335,4 +335,31 @@ class MealAttendanceService {
       return null;
     }
   }
+
+  static Future<Map<String, dynamic>> getMonitoringRecap({
+    required int userId,
+    required String date,
+    required String mealType,
+    required String groupBy,
+  }) async {
+    final url = Uri.parse("$endpoint/get_monitoring_recap.php").replace(
+      queryParameters: {
+        'user_id': userId.toString(),
+        'date': date,
+        'meal_type': mealType,
+        'group_by': groupBy,
+      },
+    );
+
+    final response = await http.get(url).timeout(const Duration(seconds: 12));
+    final data = json.decode(response.body);
+    if (response.statusCode == 200 && _isSuccess(data)) {
+      return Map<String, dynamic>.from(data['data'] ?? {});
+    }
+    throw Exception(
+      data is Map && data['message'] != null
+          ? data['message'].toString()
+          : 'Gagal memuat rekap absensi makan.',
+    );
+  }
 }

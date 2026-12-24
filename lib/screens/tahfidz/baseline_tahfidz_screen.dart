@@ -117,6 +117,7 @@ class _BaselineTahfidzScreenState extends State<BaselineTahfidzScreen> {
           ),
           child: IconButton(
             icon: const Icon(Icons.arrow_back_ios_new, color: Color(0xFF1E293B), size: 16),
+            tooltip: 'Kembali',
             onPressed: () => Navigator.pop(context),
           ),
         ),
@@ -418,11 +419,17 @@ class _BaselineTahfidzScreenState extends State<BaselineTahfidzScreen> {
                                       ],
                                     ),
                                     onTap: () {
+                                      if (studentId == null) {
+                                        ScaffoldMessenger.of(context).showSnackBar(
+                                          const SnackBar(content: Text('ID santri tidak valid')),
+                                        );
+                                        return;
+                                      }
                                       Navigator.push(
                                         context,
                                         MaterialPageRoute(
                                           builder: (context) => InputBaselineScreen(
-                                            studentId: studentId!,
+                                            studentId: studentId,
                                             studentName: studentName,
                                             academicYearId: _academicYearId ?? 1,
                                             baselineRecord: baseline,
@@ -476,8 +483,9 @@ class _InputBaselineScreenState extends State<InputBaselineScreen> {
     if (widget.baselineRecord != null) {
       _juzController.text = widget.baselineRecord!['baseline_juz']?.toString() ?? '';
       _catatanController.text = widget.baselineRecord!['notes'] ?? '';
-      if (widget.baselineRecord!['assessment_date'] != null) {
-        _assessmentDate = DateFormat('yyyy-MM-dd').parse(widget.baselineRecord!['assessment_date']);
+      final rawDate = widget.baselineRecord!['assessment_date']?.toString();
+      if (rawDate != null && rawDate.isNotEmpty) {
+        _assessmentDate = DateTime.tryParse(rawDate) ?? DateTime.now();
       }
       _isLocked = widget.baselineRecord!['verification_status'] == 'Locked' ||
           widget.baselineRecord!['status'] == 'Locked';
@@ -569,6 +577,7 @@ class _InputBaselineScreenState extends State<InputBaselineScreen> {
           ),
           child: IconButton(
             icon: const Icon(Icons.arrow_back_ios_new, color: Color(0xFF1E293B), size: 16),
+            tooltip: 'Kembali',
             onPressed: () => Navigator.pop(context),
           ),
         ),
@@ -724,32 +733,36 @@ class _InputBaselineScreenState extends State<InputBaselineScreen> {
                 ),
               ),
               const SizedBox(height: 8),
-              InkWell(
-                onTap: () => _selectDate(context),
-                borderRadius: BorderRadius.circular(16),
-                child: Container(
-                  padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                  decoration: BoxDecoration(
-                    color: const Color(0xFFF8FAFC),
-                    borderRadius: BorderRadius.circular(16),
-                    border: Border.all(color: const Color(0xFFE2E8F0)),
-                  ),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      Text(
-                        DateFormat('dd MMMM yyyy', 'id_ID').format(_assessmentDate),
-                        style: GoogleFonts.poppins(
-                          fontSize: 14,
-                          color: const Color(0xFF1E293B),
-                          fontWeight: FontWeight.w500,
+              Semantics(
+                button: true,
+                label: 'Pilih tanggal asesmen',
+                child: InkWell(
+                  onTap: () => _selectDate(context),
+                  borderRadius: BorderRadius.circular(16),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+                    decoration: BoxDecoration(
+                      color: const Color(0xFFF8FAFC),
+                      borderRadius: BorderRadius.circular(16),
+                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                    ),
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                      children: [
+                        Text(
+                          DateFormat('dd MMMM yyyy', 'id_ID').format(_assessmentDate),
+                          style: GoogleFonts.poppins(
+                            fontSize: 14,
+                            color: const Color(0xFF1E293B),
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
-                      ),
-                      Icon(
-                        Icons.calendar_month_rounded,
-                        color: _isLocked ? const Color(0xFF94A3B8) : const Color(0xFF0D9488),
-                      ),
-                    ],
+                        Icon(
+                          Icons.calendar_month_rounded,
+                          color: _isLocked ? const Color(0xFF94A3B8) : const Color(0xFF0D9488),
+                        ),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -793,24 +806,28 @@ class _InputBaselineScreenState extends State<InputBaselineScreen> {
 
               // Save button
               if (!_isLocked) ...[
-                SizedBox(
-                  width: double.infinity,
-                  height: 52,
-                  child: ElevatedButton(
-                    onPressed: _isSubmitting ? null : _save,
-                    style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFF0D9488),
-                      foregroundColor: Colors.white,
-                      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
-                      elevation: 2,
-                      shadowColor: const Color(0xFF0D9488).withValues(alpha: 0.3),
+                Semantics(
+                  button: true,
+                  label: 'Simpan baseline hafalan',
+                  child: SizedBox(
+                    width: double.infinity,
+                    height: 52,
+                    child: ElevatedButton(
+                      onPressed: _isSubmitting ? null : _save,
+                      style: ElevatedButton.styleFrom(
+                        backgroundColor: const Color(0xFF0D9488),
+                        foregroundColor: Colors.white,
+                        shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(16)),
+                        elevation: 2,
+                        shadowColor: const Color(0xFF0D9488).withValues(alpha: 0.3),
+                      ),
+                      child: _isSubmitting
+                          ? const CircularProgressIndicator(color: Colors.white)
+                          : Text(
+                              'Simpan Baseline',
+                              style: GoogleFonts.poppins(fontWeight: FontWeight.bold, fontSize: 15),
+                            ),
                     ),
-                    child: _isSubmitting
-                        ? const CircularProgressIndicator(color: Colors.white)
-                        : Text(
-                            'Simpan Baseline',
-                            style: GoogleFonts.poppins(fontWeight: FontWeight.bold, fontSize: 15),
-                          ),
                   ),
                 ),
               ],

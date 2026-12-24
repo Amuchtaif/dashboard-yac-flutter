@@ -109,23 +109,31 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
     VoidCallback? onTap, {
     IconData? icon,
     bool hasError = false,
+    bool isDisabled = false,
   }) {
     return InkWell(
-      onTap: onTap,
+      onTap: isDisabled ? null : onTap,
+      borderRadius: BorderRadius.circular(15),
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
         decoration: BoxDecoration(
-          color: const Color(0xFFF8FAFC),
+          color: isDisabled ? const Color(0xFFF1F5F9) : const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(15),
           border: Border.all(
-            color: hasError ? Colors.redAccent : const Color(0xFFF1F5F9),
+            color: hasError
+                ? Colors.redAccent
+                : (isDisabled ? const Color(0xFFE2E8F0) : const Color(0xFFF1F5F9)),
             width: hasError ? 1.2 : 1.0,
           ),
         ),
         child: Row(
           children: [
             if (icon != null) ...[
-              Icon(icon, size: 20, color: hasError ? Colors.redAccent : const Color(0xFF94A3B8)),
+              Icon(
+                icon,
+                size: 20,
+                color: hasError ? Colors.redAccent : const Color(0xFF94A3B8),
+              ),
               const SizedBox(width: 12),
             ],
             Expanded(
@@ -133,14 +141,17 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
                 text,
                 style: GoogleFonts.poppins(
                   fontSize: 14,
-                  color: text.startsWith('Pilih') || text.startsWith('Cari')
-                      ? const Color(0xFF94A3B8)
-                      : Colors.black87,
+                  color: isDisabled
+                      ? const Color(0xFF64748B)
+                      : (text.startsWith('Pilih') || text.startsWith('Cari')
+                          ? const Color(0xFF94A3B8)
+                          : Colors.black87),
                 ),
               ),
             ),
             Icon(
-              Icons.keyboard_arrow_down_rounded,
+              isDisabled ? Icons.lock_outline_rounded : Icons.keyboard_arrow_down_rounded,
+              size: isDisabled ? 18 : 24,
               color: hasError ? Colors.redAccent : const Color(0xFF94A3B8),
             ),
           ],
@@ -160,6 +171,7 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
           builder: (context, setModalState) {
             return Container(
               height: MediaQuery.of(context).size.height * 0.7,
+              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
               decoration: const BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.only(
@@ -303,6 +315,7 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
           builder: (context, setModalState) {
             return Container(
               height: MediaQuery.of(context).size.height * 0.7,
+              padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(context).bottom),
               decoration: const BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.only(
@@ -423,6 +436,7 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
       final studentsList = await _tahfidzService.getMyStudents(_teacherId);
       final surahsList = await _quranService.getAllSurahs();
 
+      if (!mounted) return;
       setState(() {
         _students = studentsList;
         _surahs = surahsList;
@@ -430,12 +444,15 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
 
       if (_isEdit) {
         final entry = widget.entry!;
+        if (!mounted) return;
         setState(() {
           _selectedStudentId = int.tryParse(entry['student_id']?.toString() ?? '');
-          if (entry['date'] != null) {
-            _selectedDate = DateFormat('yyyy-MM-dd').parse(entry['date']);
-          } else if (entry['tanggal'] != null) {
-            _selectedDate = DateFormat('yyyy-MM-dd').parse(entry['tanggal']);
+          final rawDate = (entry['date'] ?? entry['tanggal'])?.toString();
+          if (rawDate != null && rawDate.isNotEmpty) {
+            final parsedDate = DateTime.tryParse(rawDate);
+            if (parsedDate != null) {
+              _selectedDate = parsedDate;
+            }
           }
 
           _selectedJenisSetoran = entry['entry_type'] ?? entry['jenis_setoran'] ?? 'HAFALAN_BARU';
@@ -465,6 +482,7 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
           _catatanController.text = entry['notes'] ?? entry['catatan'] ?? '';
         });
       } else if (widget.initialStudentId != null) {
+        if (!mounted) return;
         setState(() {
           _selectedStudentId = widget.initialStudentId;
         });
@@ -472,7 +490,9 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
     } catch (e) {
       debugPrint('Error loading form data: $e');
     } finally {
-      setState(() => _isLoading = false);
+      if (mounted) {
+        setState(() => _isLoading = false);
+      }
     }
   }
 
@@ -501,6 +521,20 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
         provider.activeSession ?? (DateTime.now().hour < 12 ? 'Pagi' : 'Sore');
     final now = DateTime.now();
 
+    final startAyah = int.tryParse(_ayatAwalController.text.trim());
+    final endAyah = int.tryParse(_ayatAkhirController.text.trim());
+    final lineCount = int.tryParse(_jumlahBarisController.text.trim());
+    if (startAyah == null || endAyah == null || lineCount == null || lineCount < 1) {
+      setState(() => _isSubmitting = false);
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Pastikan ayat awal, ayat akhir, dan jumlah baris berupa angka yang valid.'),
+          backgroundColor: Colors.red,
+        ),
+      );
+      return;
+    }
+
     final payload = {
       'student_id': _selectedStudentId,
       'date': DateFormat('yyyy-MM-dd').format(_selectedDate),
@@ -514,14 +548,14 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
       'start_surah_id': _selectedSurahAwal,
       'surah_start': _selectedSurahAwalName,
       'surah_id': _selectedSurahAwal,
-      'start_ayah': int.parse(_ayatAwalController.text),
-      'ayat_start': int.parse(_ayatAwalController.text),
+      'start_ayah': startAyah,
+      'ayat_start': startAyah,
       'end_surah_id': _selectedSurahAkhir,
       'surah_end': _selectedSurahAkhirName,
-      'end_ayah': int.parse(_ayatAkhirController.text),
-      'ayat_end': int.parse(_ayatAkhirController.text),
-      'line_count': int.parse(_jumlahBarisController.text),
-      'total_baris': int.parse(_jumlahBarisController.text),
+      'end_ayah': endAyah,
+      'ayat_end': endAyah,
+      'line_count': lineCount,
+      'total_baris': lineCount,
       'score': null,
       'status': _selectedNilai,
       'notes': _catatanController.text,
@@ -576,16 +610,24 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
 
   Widget _buildKelancaranOption(String value, Color activeColor, IconData icon, FormFieldState<String> state) {
     final isSelected = _selectedNilai == value;
-    return GestureDetector(
-      onTap: () {
-        setState(() {
-          _selectedNilai = value;
-        });
-        state.didChange(value);
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 250),
-        padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
+    return Semantics(
+      button: true,
+      selected: isSelected,
+      label: 'Kelancaran $value',
+      child: Material(
+        color: Colors.transparent,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(15),
+          onTap: () {
+            setState(() {
+              _selectedNilai = value;
+            });
+            state.didChange(value);
+          },
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 250),
+            constraints: const BoxConstraints(minHeight: 48),
+            padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 8),
         decoration: BoxDecoration(
           color: isSelected ? activeColor.withValues(alpha: 0.1) : const Color(0xFFF8FAFC),
           borderRadius: BorderRadius.circular(15),
@@ -623,6 +665,8 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
             ),
           ],
         ),
+      ),
+      ),
       ),
     );
   }
@@ -679,6 +723,7 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
             ],
           ),
           child: IconButton(
+            tooltip: 'Kembali',
             icon: const Icon(
               Icons.arrow_back_ios_new,
               size: 16,
@@ -736,6 +781,7 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
                                   _isEdit ? null : () => _showStudentPicker(state),
                                   icon: Icons.person_search_rounded,
                                   hasError: state.hasError,
+                                  isDisabled: _isEdit,
                                 ),
                                 if (state.hasError) ...[
                                   const SizedBox(height: 6),
@@ -898,23 +944,32 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            GestureDetector(
-                              onTap: () {
-                                int current = int.tryParse(_jumlahBarisController.text) ?? 1;
-                                if (current > 1) {
-                                  setState(() {
-                                    _jumlahBarisController.text = (current - 1).toString();
-                                  });
-                                }
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF1F5F9),
+                            Semantics(
+                              button: true,
+                              label: 'Kurangi jumlah baris',
+                              child: Material(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(15),
+                                child: InkWell(
                                   borderRadius: BorderRadius.circular(15),
-                                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                                  onTap: () {
+                                    int current = int.tryParse(_jumlahBarisController.text) ?? 1;
+                                    if (current > 1) {
+                                      setState(() {
+                                        _jumlahBarisController.text = (current - 1).toString();
+                                      });
+                                    }
+                                  },
+                                  child: Container(
+                                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(15),
+                                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                                    ),
+                                    child: const Icon(Icons.remove_rounded, color: Color(0xFF475569)),
+                                  ),
                                 ),
-                                child: const Icon(Icons.remove_rounded, color: Color(0xFF475569)),
                               ),
                             ),
                             const SizedBox(width: 12),
@@ -936,21 +991,30 @@ class _FormSetoranScreenState extends State<FormSetoranScreen> {
                               ),
                             ),
                             const SizedBox(width: 12),
-                            GestureDetector(
-                              onTap: () {
-                                int current = int.tryParse(_jumlahBarisController.text) ?? 1;
-                                setState(() {
-                                  _jumlahBarisController.text = (current + 1).toString();
-                                });
-                              },
-                              child: Container(
-                                padding: const EdgeInsets.all(12),
-                                decoration: BoxDecoration(
-                                  color: const Color(0xFFF1F5F9),
+                            Semantics(
+                              button: true,
+                              label: 'Tambah jumlah baris',
+                              child: Material(
+                                color: const Color(0xFFF1F5F9),
+                                borderRadius: BorderRadius.circular(15),
+                                child: InkWell(
                                   borderRadius: BorderRadius.circular(15),
-                                  border: Border.all(color: const Color(0xFFE2E8F0)),
+                                  onTap: () {
+                                    int current = int.tryParse(_jumlahBarisController.text) ?? 1;
+                                    setState(() {
+                                      _jumlahBarisController.text = (current + 1).toString();
+                                    });
+                                  },
+                                  child: Container(
+                                    constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+                                    alignment: Alignment.center,
+                                    decoration: BoxDecoration(
+                                      borderRadius: BorderRadius.circular(15),
+                                      border: Border.all(color: const Color(0xFFE2E8F0)),
+                                    ),
+                                    child: const Icon(Icons.add_rounded, color: Color(0xFF475569)),
+                                  ),
                                 ),
-                                child: const Icon(Icons.add_rounded, color: Color(0xFF475569)),
                               ),
                             ),
                           ],

@@ -146,6 +146,7 @@ class AppUpdateService {
     bool showFeedbackIfUpToDate = false,
   }) async {
     if (kIsWeb) return;
+    if (kDebugMode && !showFeedbackIfUpToDate) return;
 
     try {
       final info = await PackageInfo.fromPlatform();

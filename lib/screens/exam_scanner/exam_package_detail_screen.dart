@@ -1,4 +1,4 @@
-import 'dart:io';
+import 'package:flutter/foundation.dart' show kIsWeb, Uint8List;
 import 'package:flutter/material.dart';
 import 'package:google_fonts/google_fonts.dart';
 import 'package:image_picker/image_picker.dart';
@@ -6,6 +6,7 @@ import 'package:mobile_scanner/mobile_scanner.dart';
 import '../../models/exam_model.dart';
 import '../../services/exam_service.dart';
 import '../../services/omr_scanner_service.dart';
+import '../../utils/web_frame_capture.dart';
 import 'omr_camera_scanner_screen.dart';
 import 'omr_result_review_screen.dart';
 
@@ -86,38 +87,55 @@ class _ExamPackageDetailScreenState extends State<ExamPackageDetailScreen> {
 
       int? detectedStudentId;
       List<Point2D>? qrCorners;
-      final scanner = MobileScannerController(autoStart: false);
-      try {
-        final barcodeResult = await scanner.analyzeImage(
-          picked.path,
-          formats: const [BarcodeFormat.qrCode],
-        );
-        if (barcodeResult != null) {
-          for (final b in barcodeResult.barcodes) {
-            final raw = b.rawValue;
-            if (raw != null && raw.startsWith('YAC|')) {
-              final payload = OmrQrPayload.tryParse(raw);
-              if (payload != null) {
-                if (payload.studentId > 0) {
-                  detectedStudentId = payload.studentId;
+      if (!kIsWeb) {
+        final scanner = MobileScannerController(autoStart: false);
+        try {
+          final barcodeResult = await scanner.analyzeImage(
+            picked.path,
+            formats: const [BarcodeFormat.qrCode],
+          );
+          if (barcodeResult != null) {
+            for (final b in barcodeResult.barcodes) {
+              final raw = b.rawValue;
+              if (raw != null && raw.startsWith('YAC|')) {
+                final payload = OmrQrPayload.tryParse(raw);
+                if (payload != null) {
+                  if (payload.studentId > 0) {
+                    detectedStudentId = payload.studentId;
+                  }
+                  if (b.corners.length >= 4) {
+                    qrCorners =
+                        b.corners.map((o) => Point2D(o.dx, o.dy)).toList();
+                  }
+                  break;
                 }
-                if (b.corners.length >= 4) {
-                  qrCorners =
-                      b.corners.map((o) => Point2D(o.dx, o.dy)).toList();
-                }
-                break;
               }
             }
           }
+        } catch (_) {
+        } finally {
+          await scanner.dispose();
         }
-      } catch (_) {
-      } finally {
-        await scanner.dispose();
       }
 
-      final file = File(picked.path);
+      final bytes = await picked.readAsBytes();
+      if (kIsWeb && detectedStudentId == null) {
+        final webQr = await decodeQrFromWebImageBytes(bytes);
+        if (webQr != null) {
+          final payload = OmrQrPayload.tryParse(webQr.rawValue);
+          if (payload != null) {
+            if (payload.studentId > 0) {
+              detectedStudentId = payload.studentId;
+            }
+            if (webQr.corners.length >= 4) {
+              qrCorners =
+                  webQr.corners.map((c) => Point2D(c[0], c[1])).toList();
+            }
+          }
+        }
+      }
       _processImageAndOpenReview(
-        file,
+        bytes,
         predetectedStudentId: detectedStudentId,
         qrCorners: qrCorners,
       );
@@ -133,7 +151,7 @@ class _ExamPackageDetailScreenState extends State<ExamPackageDetailScreen> {
   }
 
   Future<void> _processImageAndOpenReview(
-    File imageFile, {
+    Uint8List imageBytes, {
     int? predetectedStudentId,
     List<Point2D>? qrCorners,
   }) async {
@@ -178,8 +196,8 @@ class _ExamPackageDetailScreenState extends State<ExamPackageDetailScreen> {
     );
 
     try {
-      final result = await _omrService.processLjkImage(
-        imageFile: imageFile,
+      final result = await _omrService.processLjkBytes(
+        imageBytes: imageBytes,
         omrLayout: _detail!.omrLayout,
         answerKeys: _detail!.answerKeys,
         qrCorners: qrCorners,
@@ -196,7 +214,6 @@ class _ExamPackageDetailScreenState extends State<ExamPackageDetailScreen> {
             packageDetail: _detail!,
             scanResult: result,
             initialStudentId: predetectedStudentId,
-            rawImageFile: imageFile,
           ),
         ),
       );

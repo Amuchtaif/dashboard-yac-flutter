@@ -144,6 +144,7 @@ class _CatatanSetoranScreenState extends State<CatatanSetoranScreen> {
         );
       },
     );
+    if (!mounted) return;
     if (picked != null && picked != _selectedDate) {
       setState(() {
         _selectedDate = picked;
@@ -195,6 +196,7 @@ class _CatatanSetoranScreenState extends State<CatatanSetoranScreen> {
             border: Border.all(color: const Color(0xFFE2E8F0), width: 1),
           ),
           child: IconButton(
+            tooltip: 'Kembali',
             icon: const Icon(
               Icons.arrow_back_ios_new,
               size: 14,
@@ -237,35 +239,41 @@ class _CatatanSetoranScreenState extends State<CatatanSetoranScreen> {
             child: Row(
               children: [
                 IconButton(
+                  tooltip: 'Hari sebelumnya',
                   icon: const Icon(Icons.chevron_left_rounded, color: Color(0xFF0D9488), size: 24),
                   onPressed: _previousDay,
                 ),
                 Expanded(
-                  child: InkWell(
-                    onTap: () => _selectDate(context),
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12.0),
-                      child: Row(
-                        mainAxisAlignment: MainAxisAlignment.center,
-                        children: [
-                          const Icon(Icons.calendar_today_rounded, color: Color(0xFF0D9488), size: 16),
-                          const SizedBox(width: 10),
-                          Text(
-                            DateFormat('dd MMMM yyyy', 'id_ID').format(_selectedDate),
-                            style: GoogleFonts.poppins(
-                              fontSize: 13,
-                              fontWeight: FontWeight.bold,
-                              color: const Color(0xFF1E293B),
+                  child: Semantics(
+                    button: true,
+                    label: 'Pilih tanggal setoran',
+                    child: InkWell(
+                      onTap: () => _selectDate(context),
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 12.0),
+                        child: Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            const Icon(Icons.calendar_today_rounded, color: Color(0xFF0D9488), size: 16),
+                            const SizedBox(width: 10),
+                            Text(
+                              DateFormat('dd MMMM yyyy', 'id_ID').format(_selectedDate),
+                              style: GoogleFonts.poppins(
+                                fontSize: 13,
+                                fontWeight: FontWeight.bold,
+                                color: const Color(0xFF1E293B),
+                              ),
                             ),
-                          ),
-                          const SizedBox(width: 4),
-                          const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF94A3B8), size: 18),
-                        ],
+                            const SizedBox(width: 4),
+                            const Icon(Icons.keyboard_arrow_down_rounded, color: Color(0xFF94A3B8), size: 18),
+                          ],
+                        ),
                       ),
                     ),
                   ),
                 ),
                 IconButton(
+                  tooltip: 'Hari berikutnya',
                   icon: Icon(
                     Icons.chevron_right_rounded,
                     color: !_isToday(_selectedDate) ? const Color(0xFF0D9488) : Colors.grey[300],
@@ -296,6 +304,7 @@ class _CatatanSetoranScreenState extends State<CatatanSetoranScreen> {
                 ),
                 suffixIcon: _searchQuery.isNotEmpty
                     ? IconButton(
+                        tooltip: 'Hapus pencarian',
                         icon: const Icon(Icons.clear_rounded, color: Color(0xFF94A3B8), size: 16),
                         onPressed: () {
                           _searchController.clear();
@@ -466,8 +475,11 @@ class _CatatanSetoranScreenState extends State<CatatanSetoranScreen> {
                                                     left: BorderSide(color: leftBorderColor, width: 4),
                                                   ),
                                                 ),
-                                                child: ListTile(
-                                                  contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
+                                                child: Semantics(
+                                                  button: true,
+                                                  label: 'Lihat detail setoran $rangeText',
+                                                  child: ListTile(
+                                                    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 2),
                                                   title: Row(
                                                     children: [
                                                       Container(
@@ -517,6 +529,7 @@ class _CatatanSetoranScreenState extends State<CatatanSetoranScreen> {
                                                     ).then((_) => _fetchData());
                                                   },
                                                 ),
+                                              ),
                                               );
                                             }),
                                             const SizedBox(height: 4),
@@ -536,9 +549,9 @@ class _CatatanSetoranScreenState extends State<CatatanSetoranScreen> {
                                               ),
                                               style: TextButton.styleFrom(
                                                 foregroundColor: const Color(0xFF0D9488),
-                                                padding: EdgeInsets.zero,
-                                                minimumSize: const Size(0, 30),
-                                                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                padding: const EdgeInsets.symmetric(horizontal: 8),
+                                                minimumSize: const Size(0, 48),
+                                                tapTargetSize: MaterialTapTargetSize.padded,
                                               ),
                                             ),
                                           ]
@@ -564,6 +577,7 @@ class _CatatanSetoranScreenState extends State<CatatanSetoranScreen> {
           ],
         ),
         child: FloatingActionButton(
+          tooltip: 'Tambah setoran',
           onPressed: () {
             Navigator.push(
               context,
@@ -618,7 +632,8 @@ class _CatatanSetoranScreenState extends State<CatatanSetoranScreen> {
               backgroundColor: const Color(0xFF0D9488),
               elevation: 0,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-              minimumSize: const Size(0, 34),
+              minimumSize: const Size(0, 48),
+              tapTargetSize: MaterialTapTargetSize.padded,
               shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
             ),
           ),

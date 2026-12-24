@@ -34,6 +34,8 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
   bool _isLoading = true;
   bool _isSubmitting = false;
   bool _isInputView = false;
+  String? _errorMessage;
+  String? _typesErrorMessage;
 
   // Coordinator state
   bool _isKoordinator = false;
@@ -79,7 +81,10 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
   }
 
   Future<void> _fetchTeacherData() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
     try {
       final prefs = await SharedPreferences.getInstance();
       final int? teacherId = prefs.getInt('userId');
@@ -95,19 +100,28 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
 
       final history = await _service.getAssessmentHistory(teacherId: teacherId);
 
+      if (!mounted) return;
       setState(() {
         _studentsList = provider.myStudents;
         _teacherAssessmentRecords = history;
       });
     } catch (e) {
       debugPrint("Error fetching teacher data: $e");
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Gagal memuat data penilaian. Silakan coba lagi.';
+        });
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _fetchCoordinatorData() async {
-    setState(() => _isLoading = true);
+    setState(() {
+      _isLoading = true;
+      _errorMessage = null;
+    });
     try {
       // Fetch all assessments for coordinator (no date filter)
       final records = await _service.getAssessmentHistory();
@@ -116,13 +130,21 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       }
     } catch (e) {
       debugPrint('Error fetching coordinator assessment data: $e');
+      if (mounted) {
+        setState(() {
+          _errorMessage = 'Gagal memuat data monitoring penilaian. Silakan coba lagi.';
+        });
+      }
     } finally {
       if (mounted) setState(() => _isLoading = false);
     }
   }
 
   Future<void> _fetchAssessmentTypes() async {
-    setState(() => _isLoadingTypes = true);
+    setState(() {
+      _isLoadingTypes = true;
+      _typesErrorMessage = null;
+    });
     try {
       debugPrint('PenilaianTahfidzScreen: Fetching assessment types...');
       final types = await _service.getAssessmentTypes();
@@ -158,6 +180,11 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       }
     } catch (e) {
       debugPrint('PenilaianTahfidzScreen: Error fetching assessment types: $e');
+      if (mounted) {
+        setState(() {
+          _typesErrorMessage = 'Gagal memuat jenis penilaian.';
+        });
+      }
     } finally {
       if (mounted) setState(() => _isLoadingTypes = false);
     }
@@ -167,6 +194,28 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
     if (_selectedStudentId == null) {
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('Pilih siswa terlebih dahulu')),
+      );
+      return;
+    }
+
+    final int tajweed =
+        int.tryParse(_tajweedController.text.trim().replaceAll(',', '.')) ?? -1;
+    final int fluency =
+        int.tryParse(_fluencyController.text.trim().replaceAll(',', '.')) ?? -1;
+    final int makhraj =
+        int.tryParse(_makhrajController.text.trim().replaceAll(',', '.')) ?? -1;
+
+    if (tajweed < 0 ||
+        tajweed > 100 ||
+        fluency < 0 ||
+        fluency > 100 ||
+        makhraj < 0 ||
+        makhraj > 100) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Nilai Tajwid, Kelancaran, dan Makhraj harus 0–100.'),
+          backgroundColor: Colors.red,
+        ),
       );
       return;
     }
@@ -188,11 +237,30 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       return;
     }
 
+    final categories = _assessmentTypes
+        .map(
+          (t) =>
+              (t['name'] ??
+                      t['jenis'] ??
+                      t['type_name'] ??
+                      t['assessment_type'] ??
+                      '')
+                  .toString(),
+        )
+        .where((name) => name.isNotEmpty)
+        .toList();
+    final fallbackCategories =
+        categories.isEmpty ? ['Bulanan', 'Ujian', 'Harian'] : categories;
+    final effectiveCategory =
+        fallbackCategories.contains(_category)
+            ? _category
+            : fallbackCategories.first;
+
     // Find assessment type ID if available
     dynamic typeId;
     if (_assessmentTypes.isNotEmpty) {
       final selectedType = _assessmentTypes.firstWhere(
-        (t) => (t['name'] ?? t['jenis'] ?? '').toString() == _category,
+        (t) => (t['name'] ?? t['jenis'] ?? '').toString() == effectiveCategory,
         orElse: () => null,
       );
       if (selectedType != null) {
@@ -202,9 +270,6 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       }
     }
 
-    int tajweed = int.tryParse(_tajweedController.text.replaceAll(',', '.')) ?? 0;
-    int fluency = int.tryParse(_fluencyController.text.replaceAll(',', '.')) ?? 0;
-    int makhraj = int.tryParse(_makhrajController.text.replaceAll(',', '.')) ?? 0;
     int total = (tajweed + fluency + makhraj) ~/ 3;
 
     final data = {
@@ -212,8 +277,8 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       "id_santri": _selectedStudentId,
       "assessment_date": DateFormat('yyyy-MM-dd').format(_selectedDate),
       "tgl_penilaian": DateFormat('yyyy-MM-dd').format(_selectedDate),
-      "category": _category,
-      "jenis": _category,
+      "category": effectiveCategory,
+      "jenis": effectiveCategory,
       "type_id": typeId,
       "id_jenis": typeId,
       "assessment_type_id": typeId,
@@ -236,10 +301,10 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
 
     final result = await _service.submitAssessment(data);
 
+    if (!mounted) return;
     setState(() => _isSubmitting = false);
 
     if (result['success'] == true) {
-      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(
           content: Text('Penilaian Tersimpan'),
@@ -257,7 +322,6 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       });
       _fetchTeacherData(); // Refresh history
     } else {
-      if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         SnackBar(
           content: Text('Gagal: ${result['message']}'),
@@ -364,6 +428,7 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
         actions: [
           IconButton(
             icon: const Icon(Icons.refresh),
+            tooltip: 'Muat Ulang',
             onPressed: _fetchTeacherData,
           ),
         ],
@@ -371,6 +436,8 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       body:
           _isLoading
               ? const Center(child: CircularProgressIndicator())
+              : _errorMessage != null
+              ? _buildErrorState(_errorMessage!, _fetchTeacherData)
               : _teacherAssessmentRecords.isEmpty
               ? _buildEmptyState()
               : ListView.builder(
@@ -391,6 +458,80 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
             color: Colors.white,
             fontWeight: FontWeight.bold,
           ),
+        ),
+      ),
+    );
+  }
+
+  Future<bool> _confirmDeleteAssessment() async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (BuildContext context) {
+        return AlertDialog(
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(20),
+          ),
+          title: Text(
+            "Konfirmasi Hapus",
+            style: GoogleFonts.poppins(fontWeight: FontWeight.bold),
+          ),
+          content: Text(
+            "Apakah Anda yakin ingin menghapus data penilaian ini?",
+            style: GoogleFonts.poppins(),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: Text(
+                "Batal",
+                style: GoogleFonts.poppins(color: Colors.grey),
+              ),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: Text(
+                "Hapus",
+                style: GoogleFonts.poppins(
+                  color: Colors.red,
+                  fontWeight: FontWeight.bold,
+                ),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    return confirmed ?? false;
+  }
+
+  Widget _buildErrorState(String message, VoidCallback onRetry) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.error_outline_rounded, size: 64, color: Colors.red[300]),
+            const SizedBox(height: 16),
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              style: GoogleFonts.poppins(
+                color: const Color(0xFF475569),
+                fontSize: 14,
+              ),
+            ),
+            const SizedBox(height: 16),
+            ElevatedButton.icon(
+              onPressed: onRetry,
+              icon: const Icon(Icons.refresh),
+              label: Text('Coba Lagi', style: GoogleFonts.poppins()),
+              style: ElevatedButton.styleFrom(
+                backgroundColor: const Color(0xFF3B82F6),
+                foregroundColor: Colors.white,
+              ),
+            ),
+          ],
         ),
       ),
     );
@@ -435,45 +576,7 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
           ),
           child: const Icon(Icons.delete, color: Colors.white),
         ),
-        confirmDismiss: (direction) async {
-          return await showDialog(
-            context: context,
-            builder: (BuildContext context) {
-              return AlertDialog(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                title: Text(
-                  "Konfirmasi Hapus",
-                  style: GoogleFonts.poppins(fontWeight: FontWeight.bold),
-                ),
-                content: Text(
-                  "Apakah Anda yakin ingin menghapus data penilaian ini?",
-                  style: GoogleFonts.poppins(),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(false),
-                    child: Text(
-                      "Batal",
-                      style: GoogleFonts.poppins(color: Colors.grey),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(true),
-                    child: Text(
-                      "Hapus",
-                      style: GoogleFonts.poppins(
-                        color: Colors.red,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          );
-        },
+        confirmDismiss: (direction) => _confirmDeleteAssessment(),
         onDismissed: (direction) {
           _deleteAssessment(id);
         },
@@ -560,16 +663,44 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
                     ),
                   ),
                   const SizedBox(width: 4),
-                  IconButton(
-                    icon: const Icon(
-                      Icons.edit_outlined,
-                      size: 20,
-                      color: Color(0xFF3B82F6),
+                  Semantics(
+                    button: true,
+                    label: 'Edit penilaian $studentName',
+                    child: IconButton(
+                      icon: const Icon(
+                        Icons.edit_outlined,
+                        size: 20,
+                        color: Color(0xFF3B82F6),
+                      ),
+                      tooltip: 'Edit Nilai',
+                      onPressed: () => _showEditAssessmentSheet(record),
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
                     ),
-                    tooltip: 'Edit Nilai',
-                    onPressed: () => _showEditAssessmentSheet(record),
-                    constraints: const BoxConstraints(),
-                    padding: const EdgeInsets.all(6),
+                  ),
+                  Semantics(
+                    button: true,
+                    label: 'Hapus penilaian $studentName',
+                    child: IconButton(
+                      icon: const Icon(
+                        Icons.delete_outline,
+                        size: 20,
+                        color: Colors.redAccent,
+                      ),
+                      tooltip: 'Hapus Nilai',
+                      onPressed: () async {
+                        final confirmed = await _confirmDeleteAssessment();
+                        if (confirmed && mounted) {
+                          await _deleteAssessment(id);
+                        }
+                      },
+                      constraints: const BoxConstraints(
+                        minWidth: 48,
+                        minHeight: 48,
+                      ),
+                    ),
                   ),
                 ],
               ),
@@ -586,6 +717,7 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       appBar: AppBar(
         leading: IconButton(
           icon: const Icon(Icons.arrow_back),
+          tooltip: 'Kembali',
           onPressed: () => setState(() => _isInputView = false),
         ),
         title: Text(
@@ -605,6 +737,8 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       body:
           _isLoading
               ? const Center(child: CircularProgressIndicator())
+              : _errorMessage != null
+              ? _buildErrorState(_errorMessage!, _fetchTeacherData)
               : SingleChildScrollView(
                 padding: const EdgeInsets.all(20),
                 child: Column(
@@ -650,15 +784,44 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
                           _buildLabel('Jenis Penilaian'),
                           const Spacer(),
                           if (!_isLoadingTypes)
-                            IconButton(
-                              icon: const Icon(Icons.refresh, size: 16),
-                              onPressed: _fetchAssessmentTypes,
-                              constraints: const BoxConstraints(),
-                              padding: EdgeInsets.zero,
-                              tooltip: 'Refresh Jenis Penilaian',
+                            Semantics(
+                              button: true,
+                              label: 'Muat ulang jenis penilaian',
+                              child: IconButton(
+                                icon: const Icon(Icons.refresh, size: 20),
+                                onPressed: _fetchAssessmentTypes,
+                                constraints: const BoxConstraints(
+                                  minWidth: 48,
+                                  minHeight: 48,
+                                ),
+                                tooltip: 'Refresh Jenis Penilaian',
+                              ),
                             ),
                         ],
                       ),
+                      if (_typesErrorMessage != null) ...[
+                        const SizedBox(height: 6),
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                _typesErrorMessage!,
+                                style: GoogleFonts.poppins(
+                                  fontSize: 12,
+                                  color: Colors.red[700],
+                                ),
+                              ),
+                            ),
+                            TextButton(
+                              onPressed: _fetchAssessmentTypes,
+                              child: Text(
+                                'Coba Lagi',
+                                style: GoogleFonts.poppins(fontSize: 12),
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
                       const SizedBox(height: 10),
                       _buildCategoryDropdown(),
                     ]),
@@ -929,10 +1092,10 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       categories = ["Bulanan", "Ujian", "Harian"];
     }
 
-    // Ensure _category is still valid for the current list
-    if (categories.isNotEmpty && !categories.contains(_category)) {
-      _category = categories.first;
-    }
+    final String? effectiveCategory =
+        categories.contains(_category)
+            ? _category
+            : (categories.isNotEmpty ? categories.first : null);
 
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12),
@@ -943,7 +1106,7 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
-          value: _category.isEmpty || !categories.contains(_category) ? null : _category,
+          value: effectiveCategory,
           isExpanded: true,
           hint: Text(
             _isLoadingTypes ? "Memuat..." : "Pilih Jenis Penilaian",
@@ -1111,6 +1274,8 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
             child:
                 _isLoading
                     ? const Center(child: CircularProgressIndicator())
+                    : _errorMessage != null
+                    ? _buildErrorState(_errorMessage!, _fetchCoordinatorData)
                     : _coordAssessmentRecords.isEmpty
                     ? Center(
                       child: Column(
@@ -1194,45 +1359,7 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
           ),
           child: const Icon(Icons.delete, color: Colors.white),
         ),
-        confirmDismiss: (direction) async {
-          return await showDialog(
-            context: context,
-            builder: (BuildContext context) {
-              return AlertDialog(
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(20),
-                ),
-                title: Text(
-                  "Konfirmasi Hapus",
-                  style: GoogleFonts.poppins(fontWeight: FontWeight.bold),
-                ),
-                content: Text(
-                  "Apakah Anda yakin ingin menghapus data penilaian ini?",
-                  style: GoogleFonts.poppins(),
-                ),
-                actions: [
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(false),
-                    child: Text(
-                      "Batal",
-                      style: GoogleFonts.poppins(color: Colors.grey),
-                    ),
-                  ),
-                  TextButton(
-                    onPressed: () => Navigator.of(context).pop(true),
-                    child: Text(
-                      "Hapus",
-                      style: GoogleFonts.poppins(
-                        color: Colors.red,
-                        fontWeight: FontWeight.bold,
-                      ),
-                    ),
-                  ),
-                ],
-              );
-            },
-          );
-        },
+        confirmDismiss: (direction) => _confirmDeleteAssessment(),
         onDismissed: (direction) {
           _deleteAssessment(id);
         },
@@ -1264,7 +1391,9 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
                           radius: 20,
                           backgroundColor: Colors.orange.withValues(alpha: 0.1),
                           child: Text(
-                            studentName.toString().substring(0, 1).toUpperCase(),
+                            studentName.toString().trim().isNotEmpty
+                                ? studentName.toString().trim().substring(0, 1).toUpperCase()
+                                : '?',
                             style: GoogleFonts.poppins(
                               fontWeight: FontWeight.bold,
                               color: Colors.orange[800],
@@ -1312,16 +1441,44 @@ class _PenilaianTahfidzScreenState extends State<PenilaianTahfidzScreen> {
                           ),
                         ),
                         const SizedBox(width: 4),
-                        IconButton(
-                          icon: const Icon(
-                            Icons.edit_outlined,
-                            size: 19,
-                            color: Color(0xFF3B82F6),
+                        Semantics(
+                          button: true,
+                          label: 'Edit penilaian $studentName',
+                          child: IconButton(
+                            icon: const Icon(
+                              Icons.edit_outlined,
+                              size: 19,
+                              color: Color(0xFF3B82F6),
+                            ),
+                            tooltip: 'Edit Nilai',
+                            onPressed: () => _showEditAssessmentSheet(record),
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
                           ),
-                          tooltip: 'Edit Nilai',
-                          onPressed: () => _showEditAssessmentSheet(record),
-                          constraints: const BoxConstraints(),
-                          padding: const EdgeInsets.all(4),
+                        ),
+                        Semantics(
+                          button: true,
+                          label: 'Hapus penilaian $studentName',
+                          child: IconButton(
+                            icon: const Icon(
+                              Icons.delete_outline,
+                              size: 19,
+                              color: Colors.redAccent,
+                            ),
+                            tooltip: 'Hapus Nilai',
+                            onPressed: () async {
+                              final confirmed = await _confirmDeleteAssessment();
+                              if (confirmed && mounted) {
+                                await _deleteAssessment(id);
+                              }
+                            },
+                            constraints: const BoxConstraints(
+                              minWidth: 48,
+                              minHeight: 48,
+                            ),
+                          ),
                         ),
                       ],
                     ),
