@@ -18,11 +18,14 @@ class _PayrollHistoryScreenState extends State<PayrollHistoryScreen> {
   bool _isLoading = true;
   String? _userId;
   double _totalPaidYear = 0;
-  int _selectedYear = DateTime.now().year;
+  int? _selectedYear;
+  List<int> _availableYears = [];
 
   @override
   void initState() {
     super.initState();
+    final currentYear = DateTime.now().year;
+    _availableYears = [currentYear + 1, currentYear, currentYear - 1];
     _loadInitialData();
   }
 
@@ -55,15 +58,32 @@ class _PayrollHistoryScreenState extends State<PayrollHistoryScreen> {
     try {
       final rawResults = await _payrollService.getPayrollHistory(
         userId: int.parse(_userId!),
-        tahun: _selectedYear.toString(),
-        limit: 50,
+        tahun: _selectedYear?.toString(),
+        limit: 100,
       );
 
+      // Kumpulkan tahun dinamis dari respons API + minimal currentYear + 1
+      final currentYear = DateTime.now().year;
+      final yearSet = <int>{
+        ..._availableYears,
+        currentYear + 1,
+        currentYear,
+        currentYear - 1,
+      };
+      for (final p in rawResults) {
+        final yearInt = int.tryParse(p['periode_tahun']?.toString() ?? '');
+        if (yearInt != null && yearInt > 2000) {
+          yearSet.add(yearInt);
+        }
+      }
+      final sortedYears = yearSet.toList()..sort((a, b) => b.compareTo(a));
+
       // Filter lokal untuk memastikan data sesuai dengan tahun yang dipilih
-      // Kita mengizinkan data jika tahunnya cocok, ATAU jika tahunnya bukan format Masehi
-      // (misalnya tahun Hijriah 1447 untuk THR) atau jika data tahunnya kosong.
+      // Jika _selectedYear == null (Semua), tampilkan seluruh periode termasuk 2027.
+      // Jika tahun dipilih, izinkan jika tahun cocok atau bukan tahun Masehi (mis. Hijriah 1447).
       final results =
           rawResults.where((p) {
+            if (_selectedYear == null) return true;
             final yearStr = p['periode_tahun']?.toString() ?? '';
             final yearInt = int.tryParse(yearStr);
 
@@ -90,6 +110,7 @@ class _PayrollHistoryScreenState extends State<PayrollHistoryScreen> {
 
       if (mounted) {
         setState(() {
+          _availableYears = sortedYears;
           _payrolls = results;
           _totalPaidYear = total;
           _isLoading = false;
@@ -225,7 +246,7 @@ class _PayrollHistoryScreenState extends State<PayrollHistoryScreen> {
         ),
         const SizedBox(height: 4),
         Text(
-          'Lihat rincian pendapatan bulanan Anda',
+          'Lihat rincian gaji bulanan',
           style: GoogleFonts.poppins(fontSize: 13, color: Colors.grey.shade500),
         ),
       ],
@@ -234,48 +255,58 @@ class _PayrollHistoryScreenState extends State<PayrollHistoryScreen> {
 
   Widget _buildYearFilter() {
     final currentYear = DateTime.now().year;
-    final years = [currentYear, currentYear - 1];
 
-    return Row(
-      children:
-          years.map((year) {
-            bool isSelected = _selectedYear == year;
-            return Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: ChoiceChip(
-                label: Text(
-                  year == currentYear
-                      ? "Tahun Ini ($year)"
-                      : "Tahun Lalu ($year)",
-                  style: GoogleFonts.poppins(
-                    fontSize: 12,
-                    fontWeight:
-                        isSelected ? FontWeight.bold : FontWeight.normal,
-                    color: isSelected ? Colors.white : Colors.black87,
-                  ),
-                ),
-                selected: isSelected,
-                selectedColor: const Color(0xFF0085FF),
-                backgroundColor: Colors.white,
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                  side: BorderSide(
-                    color:
-                        isSelected ? Colors.transparent : Colors.grey.shade200,
-                  ),
-                ),
-                showCheckmark: false,
-                onSelected: (bool selected) {
-                  if (selected) {
-                    setState(() {
-                      _selectedYear = year;
-                    });
-                    _fetchPayrolls();
-                  }
-                },
-              ),
-            );
-          }).toList(),
+    Widget buildChip(int? year, String label) {
+      final bool isSelected = _selectedYear == year;
+      return Padding(
+        padding: const EdgeInsets.only(right: 10),
+        child: ChoiceChip(
+          label: Text(
+            label,
+            style: GoogleFonts.poppins(
+              fontSize: 12,
+              fontWeight: isSelected ? FontWeight.bold : FontWeight.normal,
+              color: isSelected ? Colors.white : Colors.black87,
+            ),
+          ),
+          selected: isSelected,
+          selectedColor: const Color(0xFF0085FF),
+          backgroundColor: Colors.white,
+          shape: RoundedRectangleBorder(
+            borderRadius: BorderRadius.circular(12),
+            side: BorderSide(
+              color: isSelected ? Colors.transparent : Colors.grey.shade200,
+            ),
+          ),
+          showCheckmark: false,
+          onSelected: (bool selected) {
+            if (selected) {
+              setState(() {
+                _selectedYear = year;
+              });
+              _fetchPayrolls();
+            }
+          },
+        ),
+      );
+    }
+
+    return SingleChildScrollView(
+      scrollDirection: Axis.horizontal,
+      child: Row(
+        children: [
+          buildChip(null, "Semua"),
+          ..._availableYears.map((year) {
+            final label =
+                year == currentYear
+                    ? "Tahun Ini ($year)"
+                    : year == currentYear - 1
+                    ? "Tahun Lalu ($year)"
+                    : "$year";
+            return buildChip(year, label);
+          }),
+        ],
+      ),
     );
   }
 
@@ -306,7 +337,9 @@ class _PayrollHistoryScreenState extends State<PayrollHistoryScreen> {
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
               Text(
-                'TOTAL TERBAYAR $_selectedYear',
+                _selectedYear == null
+                    ? 'TOTAL TERBAYAR (SEMUA)'
+                    : 'TOTAL TERBAYAR $_selectedYear',
                 style: GoogleFonts.poppins(
                   fontSize: 11,
                   fontWeight: FontWeight.w600,
@@ -364,8 +397,7 @@ class _PayrollHistoryScreenState extends State<PayrollHistoryScreen> {
       symbol: 'Rp ',
       decimalDigits: 0,
     );
-    final periodStr =
-        "${data['nama_bulan']} ${data['periode_tahun']}";
+    final periodStr = "${data['nama_bulan']} ${data['periode_tahun']}";
     final amount = double.tryParse(data['gaji_netto'].toString()) ?? 0;
 
     return Container(
